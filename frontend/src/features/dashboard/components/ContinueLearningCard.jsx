@@ -6,16 +6,32 @@ import Badge from '@/components/ui/Badge';
 import { youtubeThumb, formatWhen } from '../lib/recentLectures';
 
 /**
- * Large "resume" card for the most recent real lecture. Only fields that
- * actually exist in `lectra_recent_lectures` are shown — no duration or
- * subject/category, since neither is stored locally (only the full study
- * pack, fetched on open, has those, and fetching every recent item just for
- * a label isn't worth the extra request).
+ * Large "resume" card for the most recent real lecture.
+ * Only displays authenticated backend data. Supports loading state.
  */
-export default function ContinueLearningCard({ recentLectures = [], onOpen }) {
+export default function ContinueLearningCard({ recentLectures = [], isLoading = false, onOpen }) {
   const navigate = useNavigate();
   const [thumbFailed, setThumbFailed] = useState(false);
-  const lecture = recentLectures[0];
+  const lecture = recentLectures && recentLectures.length > 0 ? recentLectures[0] : null;
+  const videoId = lecture?.videoId || lecture?.video_id;
+
+  if (isLoading) {
+    return (
+      <section className="dash-card dash-continue" style={{ opacity: 0.7 }}>
+        <div className="dash-card-head">
+          <h2 className="dash-card-title">Continue Learning</h2>
+        </div>
+        <div className="dash-continue-body">
+          <div className="dash-continue-thumb" style={{ background: 'var(--border-color)', borderRadius: '6px' }} />
+          <div className="dash-continue-info" style={{ gap: '8px' }}>
+            <span style={{ display: 'inline-block', height: '14px', width: '100px', background: 'var(--border-color)', borderRadius: '4px' }} />
+            <span style={{ display: 'inline-block', height: '20px', width: '220px', background: 'var(--border-color)', borderRadius: '4px' }} />
+            <span style={{ display: 'inline-block', height: '12px', width: '140px', background: 'var(--border-color)', borderRadius: '4px' }} />
+          </div>
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section className="dash-card dash-continue">
@@ -36,9 +52,9 @@ export default function ContinueLearningCard({ recentLectures = [], onOpen }) {
       ) : (
         <div className="dash-continue-body">
           <div className="dash-continue-thumb">
-            {youtubeThumb(lecture.videoId) && !thumbFailed ? (
+            {youtubeThumb(videoId) && !thumbFailed ? (
               <img
-                src={youtubeThumb(lecture.videoId)}
+                src={youtubeThumb(videoId)}
                 alt=""
                 loading="lazy"
                 onError={() => setThumbFailed(true)}

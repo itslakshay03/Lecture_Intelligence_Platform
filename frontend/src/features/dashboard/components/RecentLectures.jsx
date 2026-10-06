@@ -29,12 +29,46 @@ function RowThumb({ videoId }) {
 }
 
 /**
- * Compact row list — a small preview of real history only (caller passes an
- * already-capped slice). Every item was persisted only after its study pack
- * finished generating, so "Completed" is accurate, not fabricated.
+ * Compact row list — displays real recent completed lectures returned from
+ * the authenticated backend. Supports loading and error states.
  */
-export default function RecentLectures({ recentLectures = [], onOpen }) {
+export default function RecentLectures({ recentLectures = [], isLoading = false, error = null, onOpen, onRetry }) {
   const navigate = useNavigate();
+
+  if (isLoading) {
+    return (
+      <div className="dash-recent-list">
+        {[1, 2].map((n) => (
+          <div key={n} className="dash-recent-row" style={{ opacity: 0.6 }}>
+            <div className="dash-recent-thumb" style={{ background: 'var(--border-color)', borderRadius: '4px' }} />
+            <div className="dash-recent-info" style={{ gap: '6px' }}>
+              <span style={{ display: 'inline-block', height: '14px', width: '120px', background: 'var(--border-color)', borderRadius: '4px' }} />
+              <span style={{ display: 'inline-block', height: '10px', width: '60px', background: 'var(--border-color)', borderRadius: '4px' }} />
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="dash-progress-empty" style={{ borderColor: 'var(--accent-border, #e2e8f0)' }}>
+        <BookOpen size={22} style={{ color: 'var(--text-light)' }} />
+        <p>Unable to load recent lectures.</p>
+        {onRetry && (
+          <button
+            type="button"
+            className="lai-btn lai-btn--sm lai-btn--outline"
+            onClick={onRetry}
+            style={{ marginTop: '0.4rem', fontSize: '0.75rem', padding: '0.25rem 0.6rem' }}
+          >
+            Retry
+          </button>
+        )}
+      </div>
+    );
+  }
 
   if (recentLectures.length === 0) {
     return (
@@ -54,25 +88,29 @@ export default function RecentLectures({ recentLectures = [], onOpen }) {
 
   return (
     <div className="dash-recent-list">
-      {recentLectures.map((item, idx) => (
-        <div key={item.taskId || item.videoId || idx} className="dash-recent-row">
-          <RowThumb videoId={item.videoId} />
+      {recentLectures.map((item, idx) => {
+        const vid = item.videoId || item.video_id;
+        const tid = item.taskId || item.task_id;
+        return (
+          <div key={tid || vid || idx} className="dash-recent-row">
+            <RowThumb videoId={vid} />
 
-          <div className="dash-recent-info">
-            <span className="dash-recent-title lai-line-clamp-1">{item.title || 'Lecture study guide'}</span>
-            <span className="dash-recent-meta">
-              <Badge variant="success" size="sm">Completed</Badge>
-              <span className="dash-recent-when">
-                <Clock size={11} /> {formatWhen(item)}
+            <div className="dash-recent-info">
+              <span className="dash-recent-title lai-line-clamp-1">{item.title || 'Lecture study guide'}</span>
+              <span className="dash-recent-meta">
+                <Badge variant="success" size="sm">Completed</Badge>
+                <span className="dash-recent-when">
+                  <Clock size={11} /> {formatWhen(item)}
+                </span>
               </span>
-            </span>
-          </div>
+            </div>
 
-          <Button variant="outline" size="sm" icon={ArrowRight} iconPosition="right" onClick={() => onOpen(item)}>
-            Open
-          </Button>
-        </div>
-      ))}
+            <Button variant="outline" size="sm" icon={ArrowRight} iconPosition="right" onClick={() => onOpen(item)}>
+              Open
+            </Button>
+          </div>
+        );
+      })}
     </div>
   );
 }

@@ -13,7 +13,9 @@ export default function MermaidRenderer({ code }) {
       mermaid.initialize({
         startOnLoad: false,
         theme: 'neutral',
-        securityLevel: 'loose',
+        // Diagram text is derived from generated lecture content. Strict mode
+        // sanitizes embedded HTML/links before the SVG is inserted into the DOM.
+        securityLevel: 'strict',
         suppressErrorRendering: true,
         flowchart: { useMaxWidth: true, htmlLabels: true, curve: 'basis' }
       });

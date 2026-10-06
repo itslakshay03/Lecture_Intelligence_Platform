@@ -34,6 +34,9 @@ from services.task_repository import (
     list_user_tasks,
     get_task_for_user,
     claim_unowned_tasks,
+    get_user_dashboard_stats,
+    record_learning_activity,
+    get_user_learning_progress,
 )
 from services.auth_service import (
     hash_password,
@@ -121,6 +124,14 @@ class LoginRequest(BaseModel):
 
 class ClaimLocalRequest(BaseModel):
     task_ids: List[str]
+
+class LearningActivityRequest(BaseModel):
+    activity_type: str
+    task_id: Optional[str] = None
+    score: Optional[float] = None
+    correct_count: Optional[int] = None
+    total_count: Optional[int] = None
+    metadata: Optional[Dict[str, Any]] = None
 
 def process_youtube_video(task_id: str, url: str, force_refresh: bool = False, user_id: Optional[str] = None):
     """
@@ -406,6 +417,73 @@ def claim_local_lectures(
         "claimed_count": len(claimed),
         "claimed_task_ids": claimed,
     }
+
+
+@app.get("/dashboard/stats")
+def get_dashboard_statistics(current_user: Dict[str, Any] = Depends(get_current_user)):
+    """
+    Returns the authenticated user's dashboard statistics:
+    - total_lectures: count of successfully completed lectures
+    - total_study_tools: sum of verified study tool categories across completed lectures
+    - last_activity: timestamp of the user's latest completed lecture (or None)
+    - recent_lectures: up to 5 most recent completed lectures
+    Strictly isolated to current_user.
+    """
+    return get_user_dashboard_stats(current_user["id"])
+
+
+# --------------------------------------------------------------------------
+# Real User Learning Progress & Activity (Phase 7)
+# --------------------------------------------------------------------------
+
+@app.post("/learning/activity", status_code=201)
+def track_learning_activity(
+    request: LearningActivityRequest,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """
+    Records an authenticated user's learning interaction (e.g. quiz attempt, flashcard review).
+    User identity is strictly derived from the verified JWT.
+    """
+    if request.task_id and not is_valid_uuid(request.task_id):
+        raise HTTPException(status_code=400, detail="Invalid task_id format. Must be a valid UUID.")
+
+    # Activity may only reference one of the caller's own lectures.
+    if request.task_id and not get_task_for_user(request.task_id, current_user["id"]):
+        raise HTTPException(status_code=404, detail="Task not found.")
+
+    try:
+        activity = record_learning_activity(
+            user_id=current_user["id"],
+            activity_type=request.activity_type,
+            task_id=request.task_id,
+            score=request.score,
+            correct_count=request.correct_count,
+            total_count=request.total_count,
+            metadata=request.metadata,
+        )
+        return {"activity": activity}
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        logger.error(f"Error recording learning activity: {e}")
+        raise HTTPException(status_code=500, detail="Failed to record learning activity.")
+
+
+@app.get("/learning/progress")
+def get_learning_progress(current_user: Dict[str, Any] = Depends(get_current_user)):
+    """
+    Returns the authenticated user's verified learning progress and study metrics:
+    - quiz: { attempts, questions_answered, correct_answers, accuracy, average_score }
+    - flashcards: { reviewed, mastered }
+    - activity: { total_activities, active_days, current_streak, last_active }
+    Strictly isolated to current_user.
+    """
+    try:
+        return get_user_learning_progress(current_user["id"])
+    except Exception as e:
+        logger.error(f"Error fetching learning progress: {e}")
+        raise HTTPException(status_code=500, detail="Failed to fetch learning progress.")
 
 
 # --------------------------------------------------------------------------

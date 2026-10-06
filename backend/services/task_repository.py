@@ -1,9 +1,10 @@
 import os
+import json
 import sqlite3
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import Optional, Dict, Any, List
-from config import DB_PATH, DB_DIR
+from config import DB_PATH, DB_DIR, OUTPUT_DIR
 
 # Setup structured logger
 logger = logging.getLogger("task_repository")
@@ -106,6 +107,25 @@ def initialize_database() -> None:
                     ts TEXT NOT NULL
                 );
             """)
+
+            # Phase 7: Real user learning activity & progress foundation
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS user_learning_activity (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    task_id TEXT,
+                    activity_type TEXT NOT NULL,
+                    score REAL,
+                    correct_count INTEGER,
+                    total_count INTEGER,
+                    metadata TEXT,
+                    created_at TEXT NOT NULL
+                );
+            """)
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_learning_user_id ON user_learning_activity(user_id);")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_learning_user_created_at ON user_learning_activity(user_id, created_at DESC);")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_learning_user_activity ON user_learning_activity(user_id, activity_type);")
+
             conn.commit()
             logger.info("SQLite database initialized successfully.")
     except sqlite3.Error as e:
@@ -593,3 +613,438 @@ def claim_unowned_tasks(task_ids: List[str], user_id: str) -> List[str]:
         raise
 
 
+def count_study_tool_categories(study_pack: Dict[str, Any]) -> int:
+    """
+    Inspects a structured study pack dictionary and counts verified, non-empty tool categories.
+    Supported tool categories:
+    1. notes (notes_markdown or notes)
+    2. topics (list of key concepts)
+    3. quiz (interactive MCQs)
+    4. flashcards (Q&A flashcards)
+    5. revision_plan (spaced repetition plan)
+    6. interview_questions (basic, intermediate, advanced interview prep)
+    """
+    if not isinstance(study_pack, dict):
+        return 0
+
+    count = 0
+    # 1. Notes
+    if study_pack.get("notes_markdown") or study_pack.get("notes"):
+        count += 1
+
+    # 2. Topics
+    topics = study_pack.get("topics")
+    if isinstance(topics, list) and len(topics) > 0:
+        count += 1
+
+    # 3. Quiz
+    quiz = study_pack.get("quiz")
+    if isinstance(quiz, list) and len(quiz) > 0:
+        count += 1
+
+    # 4. Flashcards
+    flashcards = study_pack.get("flashcards")
+    if isinstance(flashcards, list) and len(flashcards) > 0:
+        count += 1
+
+    # 5. Revision Plan
+    rev_plan = study_pack.get("revision_plan")
+    if (isinstance(rev_plan, list) and len(rev_plan) > 0) or (isinstance(rev_plan, dict) and len(rev_plan) > 0):
+        count += 1
+
+    # 6. Interview Questions
+    interview = study_pack.get("interview_questions")
+    if isinstance(interview, dict) and any(bool(v) for v in interview.values()):
+        count += 1
+    elif isinstance(interview, list) and len(interview) > 0:
+        count += 1
+
+    return count
+
+
+def get_user_completed_lectures_count(user_id: str) -> int:
+    """
+    Returns the exact count of successfully completed lecture tasks for the given user.
+    Does not count failed or processing tasks.
+    """
+    try:
+        with _get_connection() as conn:
+            cursor = conn.execute(
+                "SELECT COUNT(*) FROM tasks WHERE user_id = ? AND status = 'completed'",
+                (user_id,)
+            )
+            return int(cursor.fetchone()[0])
+    except sqlite3.Error as e:
+        logger.error(f"Error counting completed lectures for user {user_id}: {e}")
+        raise
+
+
+def get_user_last_activity_timestamp(user_id: str) -> Optional[str]:
+    """
+    Retrieves the ISO timestamp of the most recent completed lecture for the given user.
+    Returns None if the user has no completed lectures.
+    """
+    try:
+        with _get_connection() as conn:
+            cursor = conn.execute(
+                "SELECT created_at FROM tasks WHERE user_id = ? AND status = 'completed' ORDER BY created_at DESC LIMIT 1",
+                (user_id,)
+            )
+            row = cursor.fetchone()
+            return row["created_at"] if row else None
+    except sqlite3.Error as e:
+        logger.error(f"Error retrieving last activity for user {user_id}: {e}")
+        raise
+
+
+def get_user_study_tools_total_count(user_id: str) -> int:
+    """
+    Calculates the total number of verified study tool categories across all
+    completed lectures owned by the user by inspecting the actual study pack files.
+    Gracefully handles missing, corrupted, or incomplete study packs.
+    """
+    try:
+        with _get_connection() as conn:
+            cursor = conn.execute(
+                "SELECT video_id, pdf_path FROM tasks WHERE user_id = ? AND status = 'completed'",
+                (user_id,)
+            )
+            rows = cursor.fetchall()
+
+        total_tools = 0
+        for r in rows:
+            vid = r["video_id"]
+            if not vid:
+                if r["pdf_path"] and os.path.exists(r["pdf_path"]):
+                    total_tools += 1
+                continue
+
+            json_path = OUTPUT_DIR / f"{vid}.json"
+            if json_path.exists():
+                try:
+                    with open(json_path, "r", encoding="utf-8") as f:
+                        pack_data = json.load(f)
+                    if isinstance(pack_data, dict):
+                        total_tools += count_study_tool_categories(pack_data)
+                    elif r["pdf_path"] and os.path.exists(r["pdf_path"]):
+                        total_tools += 1
+                except Exception as err:
+                    logger.warning(f"Error reading study pack JSON for {vid}: {err}")
+                    if r["pdf_path"] and os.path.exists(r["pdf_path"]):
+                        total_tools += 1
+            elif r["pdf_path"] and os.path.exists(r["pdf_path"]):
+                total_tools += 1
+
+        return total_tools
+    except sqlite3.Error as e:
+        logger.error(f"Error calculating total study tools for user {user_id}: {e}")
+        raise
+
+
+def get_user_recent_completed_lectures(user_id: str, limit: int = 5) -> List[Dict[str, Any]]:
+    """
+    Returns up to `limit` most recent completed lectures for the user.
+    """
+    try:
+        with _get_connection() as conn:
+            cursor = conn.execute(
+                """
+                SELECT * FROM tasks
+                WHERE user_id = ? AND status = 'completed'
+                ORDER BY created_at DESC
+                LIMIT ?
+                """,
+                (user_id, limit)
+            )
+            tasks = [dict(row) for row in cursor.fetchall()]
+
+        lectures = []
+        for t in tasks:
+            vid = t.get("video_id")
+            title = t.get("title")
+            if not title:
+                title = f"Lecture Study Guide ({vid})" if vid else "Lecture Study Guide"
+
+            pdf_exists = bool(t.get("pdf_path") and os.path.exists(t["pdf_path"]))
+            lectures.append({
+                "task_id": t["task_id"],
+                "video_id": vid,
+                "title": title,
+                "status": t["status"],
+                "message": t.get("message"),
+                "created_at": t["created_at"],
+                "updated_at": t.get("updated_at"),
+                "has_pdf": pdf_exists,
+                "resources": ["notes", "quiz", "flashcards", "revision", "interview"]
+            })
+        return lectures
+    except sqlite3.Error as e:
+        logger.error(f"Error listing recent completed lectures for user {user_id}: {e}")
+        raise
+
+
+def get_user_dashboard_stats(user_id: str) -> Dict[str, Any]:
+    """
+    Assembles user-specific real dashboard statistics:
+    - total_lectures: count of successfully completed lectures
+    - total_study_tools: sum of verified study tool categories across all completed lectures
+    - last_activity: timestamp of latest completed lecture
+    - recent_lectures: up to 5 newest completed lecture cards
+    """
+    total_lectures = get_user_completed_lectures_count(user_id)
+    total_study_tools = get_user_study_tools_total_count(user_id)
+    last_activity = get_user_last_activity_timestamp(user_id)
+    recent_lectures = get_user_recent_completed_lectures(user_id, limit=5)
+
+    return {
+        "total_lectures": total_lectures,
+        "total_study_tools": total_study_tools,
+        "last_activity": last_activity,
+        "recent_lectures": recent_lectures,
+    }
+
+
+# =====================================================================
+# Phase 7: Real User Learning Activity & Progress Tracking
+# =====================================================================
+
+def calculate_user_learning_streak(user_id: str, current_date: Optional[datetime] = None) -> int:
+    """
+    Calculates consecutive active learning days based on distinct UTC dates of user_learning_activity.
+    If the user has activity today (or yesterday), counts backwards continuous consecutive days.
+    Returns 0 if the user has no recent activity or no activity records.
+    """
+    try:
+        with _get_connection() as conn:
+            cursor = conn.execute(
+                """
+                SELECT DISTINCT substr(created_at, 1, 10) AS active_date
+                FROM user_learning_activity
+                WHERE user_id = ?
+                ORDER BY active_date DESC
+                """,
+                (user_id,)
+            )
+            rows = cursor.fetchall()
+            if not rows:
+                return 0
+
+            active_dates = set()
+            for r in rows:
+                try:
+                    active_dates.add(datetime.fromisoformat(r["active_date"]).date())
+                except Exception:
+                    pass
+
+            if not active_dates:
+                return 0
+
+            today = current_date.date() if current_date else datetime.now(timezone.utc).date()
+            yesterday = today - timedelta(days=1)
+
+            # Streak continues if active today or yesterday
+            if today in active_dates:
+                check_date = today
+            elif yesterday in active_dates:
+                check_date = yesterday
+            else:
+                return 0
+
+            streak = 0
+            while check_date in active_dates:
+                streak += 1
+                check_date -= timedelta(days=1)
+
+            return streak
+    except sqlite3.Error as e:
+        logger.error(f"Error calculating streak for user {user_id}: {e}")
+        raise
+
+
+def record_learning_activity(
+    user_id: str,
+    activity_type: str,
+    task_id: Optional[str] = None,
+    score: Optional[float] = None,
+    correct_count: Optional[int] = None,
+    total_count: Optional[int] = None,
+    metadata: Optional[Dict[str, Any]] = None,
+    created_at: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Records a verified user learning action (e.g. 'quiz_attempt', 'flashcard_review').
+    Provides duplicate protection against rapid duplicate clicks (within 2s).
+    """
+    import uuid
+    if not activity_type or activity_type not in ("quiz_attempt", "flashcard_review"):
+        raise ValueError(f"Invalid activity_type: {activity_type}")
+
+    if score is not None and (score < 0 or score > 100):
+        raise ValueError(f"Score must be between 0 and 100, got: {score}")
+
+    if correct_count is not None and correct_count < 0:
+        raise ValueError(f"correct_count cannot be negative, got: {correct_count}")
+
+    if total_count is not None and total_count < 0:
+        raise ValueError(f"total_count cannot be negative, got: {total_count}")
+
+    if correct_count is not None and total_count is not None and correct_count > total_count:
+        raise ValueError(f"correct_count ({correct_count}) cannot exceed total_count ({total_count})")
+
+    now = created_at or datetime.now(timezone.utc).isoformat()
+    meta_json = json.dumps(metadata or {})
+    activity_id = str(uuid.uuid4())
+
+    try:
+        with _get_connection() as conn:
+            # Duplicate protection: check if an identical activity was recorded within the last 2 seconds
+            cursor = conn.execute(
+                """
+                SELECT id, user_id, task_id, activity_type, score, correct_count, total_count, metadata, created_at
+                FROM user_learning_activity
+                WHERE user_id = ? AND activity_type = ? AND (task_id = ? OR (task_id IS NULL AND ? IS NULL))
+                ORDER BY created_at DESC
+                LIMIT 1
+                """,
+                (user_id, activity_type, task_id, task_id)
+            )
+            last_row = cursor.fetchone()
+            if last_row:
+                try:
+                    last_time = datetime.fromisoformat(last_row["created_at"])
+                    current_time = datetime.fromisoformat(now)
+                    if abs((current_time - last_time).total_seconds()) < 2.0:
+                        try:
+                            last_metadata = json.loads(last_row["metadata"] or "{}")
+                        except (json.JSONDecodeError, TypeError):
+                            last_metadata = {}
+                        if (
+                            last_row["score"] == score
+                            and last_row["correct_count"] == correct_count
+                            and last_row["total_count"] == total_count
+                            and last_metadata == (metadata or {})
+                        ):
+                            logger.info(f"Duplicate learning activity suppressed for user {user_id}, activity {activity_type}")
+                            row_dict = dict(last_row)
+                            if row_dict.get("metadata"):
+                                try:
+                                    row_dict["metadata"] = json.loads(row_dict["metadata"])
+                                except Exception:
+                                    pass
+                            return row_dict
+                except Exception:
+                    pass
+
+            conn.execute(
+                """
+                INSERT INTO user_learning_activity (
+                    id, user_id, task_id, activity_type, score, correct_count, total_count, metadata, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (activity_id, user_id, task_id, activity_type, score, correct_count, total_count, meta_json, now)
+            )
+            conn.commit()
+            logger.info(f"Recorded learning activity {activity_id} ({activity_type}) for user {user_id}")
+
+            return {
+                "id": activity_id,
+                "user_id": user_id,
+                "task_id": task_id,
+                "activity_type": activity_type,
+                "score": score,
+                "correct_count": correct_count,
+                "total_count": total_count,
+                "metadata": metadata or {},
+                "created_at": now
+            }
+    except sqlite3.Error as e:
+        logger.error(f"Error recording learning activity for user {user_id}: {e}")
+        raise
+
+
+def get_user_learning_progress(user_id: str) -> Dict[str, Any]:
+    """
+    Assembles real, persisted learning progress metrics for the authenticated user.
+    Returns:
+    - quiz: { attempts, questions_answered, correct_answers, accuracy, average_score }
+    - flashcards: { reviewed, mastered }
+    - activity: { total_activities, active_days, current_streak, last_active }
+    """
+    try:
+        with _get_connection() as conn:
+            # 1. Quiz statistics
+            cursor = conn.execute(
+                """
+                SELECT
+                    COUNT(*) AS attempts,
+                    COALESCE(SUM(total_count), 0) AS questions_answered,
+                    COALESCE(SUM(correct_count), 0) AS correct_answers,
+                    COALESCE(AVG(score), 0.0) AS avg_score
+                FROM user_learning_activity
+                WHERE user_id = ? AND activity_type = 'quiz_attempt'
+                """,
+                (user_id,)
+            )
+            quiz_row = cursor.fetchone()
+            quiz_attempts = int(quiz_row["attempts"]) if quiz_row else 0
+            questions_answered = int(quiz_row["questions_answered"]) if quiz_row else 0
+            correct_answers = int(quiz_row["correct_answers"]) if quiz_row else 0
+            avg_score = round(float(quiz_row["avg_score"]), 1) if quiz_row and quiz_attempts > 0 else 0
+            accuracy = round((correct_answers / questions_answered) * 100, 1) if questions_answered > 0 else 0
+
+            # 2. Flashcard statistics
+            cursor = conn.execute(
+                """
+                SELECT
+                    COALESCE(SUM(total_count), 0) AS reviewed,
+                    COALESCE(SUM(correct_count), 0) AS mastered
+                FROM user_learning_activity
+                WHERE user_id = ? AND activity_type = 'flashcard_review'
+                """,
+                (user_id,)
+            )
+            fc_row = cursor.fetchone()
+            fc_reviewed = int(fc_row["reviewed"]) if fc_row else 0
+            fc_mastered = int(fc_row["mastered"]) if fc_row else 0
+
+            # 3. Activity & active days
+            cursor = conn.execute(
+                """
+                SELECT
+                    COUNT(*) AS total_activities,
+                    COUNT(DISTINCT substr(created_at, 1, 10)) AS active_days,
+                    MAX(created_at) AS last_active
+                FROM user_learning_activity
+                WHERE user_id = ?
+                """,
+                (user_id,)
+            )
+            act_row = cursor.fetchone()
+            total_activities = int(act_row["total_activities"]) if act_row else 0
+            active_days = int(act_row["active_days"]) if act_row else 0
+            last_active = act_row["last_active"] if act_row and act_row["last_active"] else None
+
+        current_streak = calculate_user_learning_streak(user_id)
+
+        return {
+            "quiz": {
+                "attempts": quiz_attempts,
+                "questions_answered": questions_answered,
+                "correct_answers": correct_answers,
+                "accuracy": accuracy,
+                "average_score": avg_score,
+            },
+            "flashcards": {
+                "reviewed": fc_reviewed,
+                "mastered": fc_mastered,
+            },
+            "activity": {
+                "total_activities": total_activities,
+                "active_days": active_days,
+                "current_streak": current_streak,
+                "last_active": last_active,
+            },
+        }
+    except sqlite3.Error as e:
+        logger.error(f"Error calculating learning progress for user {user_id}: {e}")
+        raise

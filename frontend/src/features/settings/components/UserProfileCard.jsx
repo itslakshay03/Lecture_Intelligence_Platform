@@ -1,5 +1,5 @@
 import React from 'react';
-import { User, ShieldCheck, Mail, KeyRound } from 'lucide-react';
+import { ShieldCheck, KeyRound } from 'lucide-react';
 import { useAuth } from '@/features/auth/AuthContext';
 import Badge from '@/components/ui/Badge';
 

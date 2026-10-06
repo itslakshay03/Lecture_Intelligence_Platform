@@ -53,16 +53,16 @@ export function formatWhen(item) {
 }
 
 /**
- * Metrics for the stats strip — strictly counted from local history.
- * `studyTools` = 5 per completed lecture (notes, quiz, flashcards, revision,
- * interview), which the backend generates for every study pack.
+ * Formats an ISO timestamp (e.g. from backend last_activity) for dashboard display.
+ * Returns 'No activity yet' when null/empty, or a short date like 'Sep 20'.
  */
-export function deriveStats(recentLectures = []) {
-  const lectures = recentLectures.length;
-  return {
-    lectures,
-    studyPacks: lectures,
-    studyTools: lectures * 5,
-    lastActivity: lectures > 0 ? formatWhen(recentLectures[0]) : null,
-  };
+export function formatLastActivity(isoString) {
+  if (!isoString) return 'No activity yet';
+  try {
+    const d = new Date(isoString);
+    if (Number.isNaN(d.getTime())) return 'No activity yet';
+    return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  } catch {
+    return 'No activity yet';
+  }
 }

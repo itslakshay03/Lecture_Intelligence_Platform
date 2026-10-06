@@ -7,7 +7,8 @@ import QuestionNavigator from './QuestionNavigator';
 import QuestionCard from './QuestionCard';
 import QuizNavigation from './QuizNavigation';
 import QuizResults from './QuizResults';
-import { normalizeQuiz } from './lib/quiz';
+import { normalizeQuiz, scoreQuiz } from './lib/quiz';
+import { recordLearningActivityApi } from '@/api/client';
 
 const EMPTY_COPY = {
   missing: 'This lecture’s study pack did not include a quiz.',
@@ -18,9 +19,9 @@ const EMPTY_COPY = {
 /**
  * Quiz feature. Evaluation is entirely frontend (the backend returns
  * `correct_index` per question and has no submission endpoint) — that existing
- * model is preserved.
+ * model is preserved. On submit, records real learning progress activity to backend.
  */
-export default function QuizWorkspace({ quiz, onBack }) {
+export default function QuizWorkspace({ quiz, taskId = null, onBack }) {
   const rootRef = useRef(null);
   const norm = useMemo(() => normalizeQuiz(quiz), [quiz]);
 
@@ -44,7 +45,21 @@ export default function QuizWorkspace({ quiz, onBack }) {
   const submit = useCallback(() => {
     setPhase('results');
     scrollTop();
-  }, [scrollTop]);
+
+    if (norm.questions.length > 0) {
+      const s = scoreQuiz(norm.questions, answers);
+      recordLearningActivityApi({
+        activityType: 'quiz_attempt',
+        taskId: taskId || null,
+        score: s.percent,
+        correctCount: s.correct,
+        totalCount: s.total,
+        metadata: { answered: s.answered, incorrect: s.incorrect, unanswered: s.unanswered },
+      }).catch((err) => {
+        console.warn('Failed to record quiz activity:', err);
+      });
+    }
+  }, [norm.questions, answers, taskId, scrollTop]);
 
   const retry = useCallback(() => {
     setAnswers({});

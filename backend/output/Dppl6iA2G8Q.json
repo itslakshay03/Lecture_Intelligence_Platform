@@ -1,0 +1,148 @@
+{
+  "video_id": "Dppl6iA2G8Q",
+  "title": "Functions of the Data Link Layer",
+  "overview": "The **Data Link Layer** serves three critical primary roles in computer networking: managing transmission errors, controlling the rate of data flow, and offering a structured interface to the layer directly above it.",
+  "notes_markdown": "# \ud83d\udcd8 Functions of the Data Link Layer\n\n### \ud83d\udccc Overview\nThe **Data Link Layer** serves three critical primary roles in computer networking: managing transmission errors, controlling the rate of data flow, and offering a structured interface to the layer directly above it.\n\n---\n\n## \ud83c\udf10 Key Functions of the Data Link Layer\n\nThe primary responsibilities of the data link layer include:\n\n* **Transmission Error Handling:** Identifies and deals with errors that occur during the transmission of data.\n* **Data Flow Regulation:** Controls and regulates the rate of data flow to ensure efficient transmission.\n* **Network Layer Interface:** Provides a well-defined interface to service the **Network Layer**.\n\n---\n\n### \ud83d\uddbc\ufe0f Core Responsibilities Layout\n\n```mermaid\nflowchart TD\n    DLL[Data Link Layer] --> ERR[Handle Transmission Errors]\n    DLL --> FLOW[Regulate Data Flow]\n    DLL --> INT[Interface to Network Layer]\n```",
+  "video_duration": 1178.0,
+  "video_duration_formatted": "19:38",
+  "timestamps": [
+    {
+      "time": "00:00",
+      "sec": 0,
+      "label": "Lecture Introduction & Overview"
+    },
+    {
+      "time": "18:20",
+      "sec": 1100,
+      "label": "\ud83c\udf10 Key Functions of the Data Link Layer"
+    }
+  ],
+  "topics": [
+    {
+      "id": "topic-2",
+      "title": "\ud83c\udf10 Key Functions of the Data Link Layer",
+      "content": "## \ud83c\udf10 Key Functions of the Data Link Layer\n\nThe primary responsibilities of the data link layer include:\n\n* **Transmission Error Handling:** Identifies and deals with errors that occur during the transmission of data.\n* **Data Flow Regulation:** Controls and regulates the rate of data flow to ensure efficient transmission.\n* **Network Layer Interface:** Provides a well-defined interface to service the **Network Layer**.\n\n---\n\n### \ud83d\uddbc\ufe0f Core Responsibilities Layout\n\n```mermaid\nflowchart TD\n    DLL[Data Link Layer] --> ERR[Handle Transmission Errors]\n    DLL --> FLOW[Regulate Data Flow]\n    DLL --> INT[Interface to Network Layer]\n```",
+      "key_points": [
+        "**Transmission Error Handling:** Identifies and deals with errors that occur during the transmission of data.",
+        "**Data Flow Regulation:** Controls and regulates the rate of data flow to ensure efficient transmission.",
+        "**Network Layer Interface:** Provides a well-defined interface to service the **Network Layer**."
+      ],
+      "diagram": "flowchart TD\n    DLL[Data Link Layer] --> ERR[Handle Transmission Errors]\n    DLL --> FLOW[Regulate Data Flow]\n    DLL --> INT[Interface to Network Layer]",
+      "seconds": 1100,
+      "timestamp": "18:20"
+    }
+  ],
+  "quiz": [
+    {
+      "id": "q-1",
+      "topic": "\ud83c\udf10 Key Functions of the Data Link Layer",
+      "question": "Which statement regarding \ud83c\udf10 Key Functions of the Data Link Layer is strictly correct based on the lecture?",
+      "options": [
+        "It is completely handled outside OS memory space.",
+        "Transmission Error Handling: Identifies and deals with errors that occur during the transmission of data.",
+        "It eliminates all resource requirements.",
+        "It contradicts the core principle of \ud83c\udf10 Key Functions of the Data Link Layer."
+      ],
+      "correct_index": 1,
+      "explanation": "As covered in the lecture: Transmission Error Handling: Identifies and deals with errors that occur during the transmission of data."
+    },
+    {
+      "id": "q-2",
+      "topic": "\ud83c\udf10 Key Functions of the Data Link Layer",
+      "question": "In the context of \ud83c\udf10 Key Functions of the Data Link Layer, what key property was emphasized by the lecturer?",
+      "options": [
+        "Data Flow Regulation: Controls and regulates the rate of data flow to ensure efficient transmission.",
+        "It operates without any data structures.",
+        "It requires manual memory deallocation per thread.",
+        "It is restricted to single-threaded CPU architectures."
+      ],
+      "correct_index": 0,
+      "explanation": "Lecture note detail: Data Flow Regulation: Controls and regulates the rate of data flow to ensure efficient transmission."
+    }
+  ],
+  "flashcards": [
+    {
+      "id": "fc-1",
+      "front": "What is Data Link Layer?",
+      "back": "The **Data Link Layer** serves three critical primary roles in computer networking: managing transmission errors, controlling the rate of data flow, and offering a structured interface to the layer directly above it."
+    },
+    {
+      "id": "fc-2",
+      "front": "What is Transmission Error Handling:?",
+      "back": "* **Transmission Error Handling:** Identifies and deals with errors that occur during the transmission of data."
+    },
+    {
+      "id": "fc-3",
+      "front": "What is Data Flow Regulation:?",
+      "back": "* **Data Flow Regulation:** Controls and regulates the rate of data flow to ensure efficient transmission."
+    },
+    {
+      "id": "fc-4",
+      "front": "What is Network Layer Interface:?",
+      "back": "* **Network Layer Interface:** Provides a well-defined interface to service the **Network Layer**."
+    },
+    {
+      "id": "fc-5",
+      "front": "What is Network Layer?",
+      "back": "* **Network Layer Interface:** Provides a well-defined interface to service the **Network Layer**."
+    }
+  ],
+  "revision_plan": [
+    {
+      "stage": "24 Hours (Immediate Recall)",
+      "interval": "Day 1",
+      "priority": "High",
+      "goal": "Review core definitions and key facts to consolidate short-term memory.",
+      "topics": [
+        "\ud83c\udf10 Key Functions of the Data Link Layer"
+      ]
+    },
+    {
+      "stage": "3 Days (Reinforcement)",
+      "interval": "Day 3",
+      "priority": "High",
+      "goal": "Re-examine comparison tables and diagram relationships.",
+      "topics": [
+        "\ud83c\udf10 Key Functions of the Data Link Layer"
+      ]
+    },
+    {
+      "stage": "7 Days (Weekly Review)",
+      "interval": "Day 7",
+      "priority": "Medium",
+      "goal": "Solve interactive quiz questions and test recall via flashcards.",
+      "topics": [
+        "\ud83c\udf10 Key Functions of the Data Link Layer"
+      ]
+    },
+    {
+      "stage": "14 Days (Pre-Exam Polish)",
+      "interval": "Day 14",
+      "priority": "Medium",
+      "goal": "Attempt basic and intermediate interview prep questions.",
+      "topics": [
+        "\ud83c\udf10 Key Functions of the Data Link Layer"
+      ]
+    },
+    {
+      "stage": "30 Days (Mastery Verification)",
+      "interval": "Day 30",
+      "priority": "Low",
+      "goal": "Final quick scan of exam focus callouts and master summary.",
+      "topics": [
+        "\ud83c\udf10 Key Functions of the Data Link Layer"
+      ]
+    }
+  ],
+  "interview_questions": {
+    "basic": [
+      {
+        "id": "ib-1",
+        "question": "Define \ud83c\udf10 Key Functions of the Data Link Layer in simple terms. What is its fundamental role?",
+        "answer": "**Transmission Error Handling:** Identifies and deals with errors that occur during the transmission of data."
+      }
+    ],
+    "intermediate": [],
+    "advanced": []
+  }
+}

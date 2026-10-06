@@ -180,6 +180,16 @@ export async function claimLocalLecturesApi(taskIds = []) {
   return response.json();
 }
 
+export async function fetchDashboardStatsApi() {
+  const response = await requestJson(`${API_BASE_URL}/dashboard/stats`);
+
+  if (!response.ok) {
+    throw await parseError(response, 'Failed to fetch dashboard statistics');
+  }
+
+  return response.json();
+}
+
 /* =========================================================================
    LECTURE & STUDY PACK PIPELINE ENDPOINTS
    ========================================================================= */
@@ -236,4 +246,46 @@ export async function downloadPdfBlob(taskId) {
   }
 
   return response.blob();
+}
+
+/* =========================================================================
+   REAL USER LEARNING PROGRESS & ACTIVITY ENDPOINTS (Phase 7)
+   ========================================================================= */
+
+export async function recordLearningActivityApi({
+  activityType,
+  taskId = null,
+  score = null,
+  correctCount = null,
+  totalCount = null,
+  metadata = {},
+}) {
+  const response = await requestJson(`${API_BASE_URL}/learning/activity`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      activity_type: activityType,
+      task_id: taskId,
+      score,
+      correct_count: correctCount,
+      total_count: totalCount,
+      metadata,
+    }),
+  });
+
+  if (!response.ok) {
+    throw await parseError(response, 'Failed to record learning activity');
+  }
+
+  return response.json();
+}
+
+export async function fetchLearningProgressApi() {
+  const response = await requestJson(`${API_BASE_URL}/learning/progress`);
+
+  if (!response.ok) {
+    throw await parseError(response, 'Failed to fetch learning progress');
+  }
+
+  return response.json();
 }

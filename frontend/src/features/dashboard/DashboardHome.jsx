@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowRight } from 'lucide-react';
 import Button from '@/components/ui/Button';
@@ -9,30 +9,134 @@ import FeatureShortcutRow from './components/FeatureShortcutRow';
 import ProgressPanel from './components/ProgressPanel';
 import RecentLectures from './components/RecentLectures';
 import MasteryCard from './components/MasteryCard';
+import { fetchDashboardStatsApi, fetchLearningProgressApi } from '@/api/client';
+import { normalizeLecture } from '@/features/lecture/LectureContext';
+import { useAuth } from '@/features/auth/AuthContext';
 
-/** The bottom "Recent lectures" column shows a small preview — Library is the full browser. */
-const RECENT_PREVIEW_COUNT = 4;
+/** The bottom "Recent lectures" column shows up to 5 recent completed lectures. */
+const RECENT_PREVIEW_COUNT = 5;
 
 /**
- * The Dashboard home screen — a premium, high-density overview.
+ * The Dashboard home screen — connected authoritatively to GET /dashboard/stats
+ * and GET /learning/progress.
  *
- * Layout (Phase 5): hero -> [Continue Learning | Process Lecture] (two
- * large cards) -> a compact Notes/Topics/Quiz/Flashcards/Revision/Interview
- * shortcut row -> [Your Progress | Recent Lectures | motivational card]
- * (three columns). All lecture submission / polling / persistence lives in
- * LectureFlow and is passed in as props; every number shown here is
- * derived from the real `lectra_recent_lectures` history.
+ * Automatically loads user-specific statistics and learning progress on mount,
+ * and refreshes when lectures complete or the authenticated user changes.
  */
 export default function DashboardHome({ recentLectures = [], onOpenLecture, onSubmitUrl, isLoading }) {
   const navigate = useNavigate();
-  const hasHistory = recentLectures.length > 0;
+  const { user, isAuthenticated } = useAuth();
+
+  const [stats, setStats] = useState(null);
+  const [isLoadingStats, setIsLoadingStats] = useState(true);
+  const [statsError, setStatsError] = useState(null);
+
+  const [learningProgress, setLearningProgress] = useState(null);
+  const [isLoadingProgress, setIsLoadingProgress] = useState(true);
+  const [progressError, setProgressError] = useState(null);
+
+  const fetchStats = useCallback(async (isMountedRef = { current: true }) => {
+    if (!isAuthenticated) {
+      if (isMountedRef.current) {
+        setStats(null);
+        setIsLoadingStats(false);
+      }
+      return;
+    }
+
+    if (isMountedRef.current) {
+      setIsLoadingStats(true);
+      setStatsError(null);
+    }
+
+    try {
+      const data = await fetchDashboardStatsApi();
+      if (isMountedRef.current) {
+        setStats(data);
+      }
+    } catch (err) {
+      if (isMountedRef.current) {
+        console.warn('Failed fetching dashboard statistics:', err);
+        setStatsError(err.message || 'Unable to load dashboard data.');
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setIsLoadingStats(false);
+      }
+    }
+  }, [isAuthenticated]);
+
+  const fetchProgress = useCallback(async (isMountedRef = { current: true }) => {
+    if (!isAuthenticated) {
+      if (isMountedRef.current) {
+        setLearningProgress(null);
+        setIsLoadingProgress(false);
+      }
+      return;
+    }
+
+    if (isMountedRef.current) {
+      setIsLoadingProgress(true);
+      setProgressError(null);
+    }
+
+    try {
+      const data = await fetchLearningProgressApi();
+      if (isMountedRef.current) {
+        setLearningProgress(data);
+      }
+    } catch (err) {
+      if (isMountedRef.current) {
+        console.warn('Failed fetching learning progress:', err);
+        setProgressError(err.message || 'Unable to load learning progress.');
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setIsLoadingProgress(false);
+      }
+    }
+  }, [isAuthenticated]);
+
+  // Trigger stats and learning progress fetch only when auth changes or a new lecture is added/updated
+  const recentCount = recentLectures?.length ?? 0;
+  const latestLectureId = recentLectures?.[0]?.taskId || recentLectures?.[0]?.task_id;
+  const latestLectureStatus = recentLectures?.[0]?.status;
+
+  useEffect(() => {
+    const isMountedRef = { current: true };
+    fetchStats(isMountedRef);
+    fetchProgress(isMountedRef);
+
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, [user?.id, isAuthenticated, recentCount, latestLectureId, latestLectureStatus, fetchStats, fetchProgress]);
+
+  const handleRetryStats = useCallback(() => {
+    fetchStats({ current: true });
+  }, [fetchStats]);
+
+  const handleRetryProgress = useCallback(() => {
+    fetchProgress({ current: true });
+  }, [fetchProgress]);
+
+  // Normalize recent lectures returned directly from the backend
+  const recentList = Array.isArray(stats?.recent_lectures)
+    ? stats.recent_lectures.map(normalizeLecture).filter(Boolean)
+    : [];
+
+  const hasHistory = (stats?.total_lectures ?? 0) > 0 || recentList.length > 0;
 
   return (
     <div className="dash-root">
       <DashboardHero />
 
       <div className="dash-grid-2">
-        <ContinueLearningCard recentLectures={recentLectures} onOpen={onOpenLecture} />
+        <ContinueLearningCard
+          recentLectures={recentList}
+          isLoading={isLoadingStats}
+          onOpen={onOpenLecture}
+        />
         <LectureInput onSubmit={onSubmitUrl} isLoading={isLoading} />
       </div>
 
@@ -41,7 +145,12 @@ export default function DashboardHome({ recentLectures = [], onOpenLecture, onSu
       <div className="dash-grid-3">
         <section className="dash-card">
           <h2 className="dash-card-title">Your Progress</h2>
-          <ProgressPanel recentLectures={recentLectures} />
+          <ProgressPanel
+            stats={stats}
+            isLoading={isLoadingStats}
+            error={statsError}
+            onRetry={handleRetryStats}
+          />
         </section>
 
         <section className="dash-card">
@@ -54,12 +163,20 @@ export default function DashboardHome({ recentLectures = [], onOpenLecture, onSu
             )}
           </div>
           <RecentLectures
-            recentLectures={recentLectures.slice(0, RECENT_PREVIEW_COUNT)}
+            recentLectures={recentList.slice(0, RECENT_PREVIEW_COUNT)}
+            isLoading={isLoadingStats}
+            error={statsError}
             onOpen={onOpenLecture}
+            onRetry={handleRetryStats}
           />
         </section>
 
-        <MasteryCard />
+        <MasteryCard
+          progress={learningProgress}
+          isLoading={isLoadingProgress}
+          error={progressError}
+          onRetry={handleRetryProgress}
+        />
       </div>
     </div>
   );

@@ -37,13 +37,13 @@ JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", DEFAULT_DEV_JWT_SECRET)
 JWT_ALGORITHM = os.getenv("JWT_ALGORITHM", "HS256")
 ACCESS_TOKEN_EXPIRE_DAYS = int(os.getenv("ACCESS_TOKEN_EXPIRE_DAYS", "7"))
 
-if IS_PRODUCTION:
-    if JWT_SECRET_KEY == DEFAULT_DEV_JWT_SECRET or len(JWT_SECRET_KEY) < 32:
-        import logging
-        logging.getLogger("lectraai.config").critical(
-            "CRITICAL SECURITY WARNING: Production environment detected with default or weak JWT_SECRET_KEY! "
-            "Set a strong random 32+ character key in environment variables immediately."
-        )
+if JWT_ALGORITHM not in {"HS256", "HS384", "HS512"}:
+    raise RuntimeError("JWT_ALGORITHM must be one of HS256, HS384, or HS512.")
+
+if IS_PRODUCTION and (JWT_SECRET_KEY == DEFAULT_DEV_JWT_SECRET or len(JWT_SECRET_KEY) < 32):
+    raise RuntimeError(
+        "Production requires a non-default JWT_SECRET_KEY of at least 32 characters."
+    )
 
 # CORS Configuration
 raw_cors = os.getenv("CORS_ORIGINS", "*")

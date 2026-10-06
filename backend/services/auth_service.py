@@ -16,12 +16,10 @@ from config import (
     DEMO_USER_NAME,
     DEMO_USER_PASSWORD,
     DEMO_USER_ID,
-    AUTO_MIGRATE_LEGACY_TASKS,
 )
 from services.task_repository import (
     get_user_by_id,
     create_or_update_legacy_demo_user,
-    assign_unowned_tasks_to_user,
 )
 
 logger = logging.getLogger("auth_service")
@@ -154,7 +152,7 @@ def decode_access_token(token: str) -> Dict[str, Any]:
             options={"require": ["sub", "exp", "iat"]},
         )
         user_id: str = payload.get("sub")
-        if not user_id:
+        if not user_id or payload.get("type") != "access":
             raise credentials_exception
         return payload
     except jwt.ExpiredSignatureError:
@@ -214,14 +212,46 @@ async def get_optional_current_user(
 # 4. Legacy Data Preservation & Demo User Seeding
 # =====================================================================
 
+DEMO_SEEDED_LECTURES = [
+    {
+        "task_id": "00000000-0000-4000-8000-000000000011",
+        "video_id": "RUnKT887X30",
+        "title": "Introduction to Artificial Intelligence and Intelligent Agents",
+        "url": "https://youtube.com/watch?v=RUnKT887X30",
+        "created_at": "2026-09-18T10:00:00Z",
+    },
+    {
+        "task_id": "00000000-0000-4000-8000-000000000012",
+        "video_id": "5fs1ldO6B5c",
+        "title": "Three Schema Architecture in DBMS",
+        "url": "https://youtube.com/watch?v=5fs1ldO6B5c",
+        "created_at": "2026-09-19T11:30:00Z",
+    },
+    {
+        "task_id": "00000000-0000-4000-8000-000000000013",
+        "video_id": "1msEo8PIcbw",
+        "title": "OSI Model in Computer Networking",
+        "url": "https://youtube.com/watch?v=1msEo8PIcbw",
+        "created_at": "2026-09-20T14:15:00Z",
+    },
+    {
+        "task_id": "00000000-0000-4000-8000-000000000014",
+        "video_id": "3MqyDWDpZoI",
+        "title": "Multi-Programmed vs. Multi-Tasking Operating Systems",
+        "url": "https://youtube.com/watch?v=3MqyDWDpZoI",
+        "created_at": "2026-09-21T09:00:00Z",
+    },
+]
+
+
 def ensure_demo_user() -> Dict[str, Any]:
     """
-    Idempotently ensures that the configured legacy/demo user exists in SQLite.
-    If AUTO_MIGRATE_LEGACY_TASKS is enabled, assigns existing unowned historical
-    tasks (user_id IS NULL) to the demo user so they remain accessible.
+    Idempotently ensures that the configured demo user and curated demo lectures
+    exist in SQLite. Prunes uncurated legacy/test tasks and does not auto-assign unowned tasks.
     """
+    from services.task_repository import _get_connection
+    from config import OUTPUT_DIR
     try:
-        # Generate deterministic or salted hash for demo user
         p_hash, salt = hash_password(DEMO_USER_PASSWORD)
         user = create_or_update_legacy_demo_user(
             email=DEMO_USER_EMAIL,
@@ -231,10 +261,34 @@ def ensure_demo_user() -> Dict[str, Any]:
             user_id=DEMO_USER_ID,
         )
 
-        if AUTO_MIGRATE_LEGACY_TASKS:
-            migrated_count = assign_unowned_tasks_to_user(user["id"])
-            if migrated_count > 0:
-                logger.info(f"Preserved {migrated_count} legacy tasks under demo user {DEMO_USER_EMAIL}.")
+        # Seed curated demo lectures idempotently and prune non-curated tasks
+        with _get_connection() as conn:
+            curated_ids = [lec["task_id"] for lec in DEMO_SEEDED_LECTURES]
+            placeholders = ",".join("?" for _ in curated_ids)
+            conn.execute(
+                f"DELETE FROM tasks WHERE user_id = ? AND task_id NOT IN ({placeholders})",
+                (DEMO_USER_ID, *curated_ids),
+            )
+            for lec in DEMO_SEEDED_LECTURES:
+                pdf_file = OUTPUT_DIR / f"{lec['video_id']}.pdf"
+                pdf_path = str(pdf_file) if pdf_file.exists() else None
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO tasks (
+                        task_id, user_id, status, video_id, title, pdf_path, message, created_at, updated_at
+                    ) VALUES (?, ?, 'completed', ?, ?, ?, 'Study notes PDF successfully generated!', ?, ?)
+                    """,
+                    (
+                        lec["task_id"],
+                        DEMO_USER_ID,
+                        lec["video_id"],
+                        lec["title"],
+                        pdf_path,
+                        lec["created_at"],
+                        lec["created_at"],
+                    )
+                )
+            conn.commit()
 
         return user
     except Exception as e:

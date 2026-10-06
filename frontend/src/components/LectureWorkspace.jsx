@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
   ArrowLeft,
-  Download,
   MoreVertical,
   PlayCircle,
   FileText,
@@ -27,6 +26,7 @@ import RevisionWorkspace from '@/features/revision/RevisionWorkspace';
 import InterviewWorkspace from '@/features/interview/InterviewWorkspace';
 import TranscriptView from './TranscriptView';
 import { parseNotes, slugify } from '@/features/studypack/lib/notes';
+import DownloadPdfButton from '@/features/studypack/DownloadPdfButton';
 
 export default function LectureWorkspace({ studyPack, taskId, onBack, activeTabOverride = null, backLabel = 'Back to Dashboard' }) {
   const [internalActiveTab, setInternalActiveTab] = useState('overview');
@@ -64,8 +64,6 @@ export default function LectureWorkspace({ studyPack, taskId, onBack, activeTabO
     window.setTimeout(scrollToSection, 120);
     window.setTimeout(scrollToSection, 380);
   };
-  const downloadUrl = `http://127.0.0.1:8000/download/${taskId}`;
-
   // Calculated resource counts
   const totalQuiz = quiz?.length || 0;
   const totalFlashcards = flashcards?.length || 0;
@@ -138,7 +136,7 @@ export default function LectureWorkspace({ studyPack, taskId, onBack, activeTabO
 
         // Clean any leading emojis or decorative icons from title
         const cleanTitle = t.title
-          ? t.title.replace(/^[\s⚙️🔄💻📐🏗️📊📘📌🔍🌳⭐🌲🔢🎯🎮🧩🎲]+/g, '').trim()
+          ? t.title.replace(/^[^\p{L}\p{N}]+/u, '').trim()
           : `Topic ${i + 1}`;
 
         if (seconds > 0 && (videoDuration <= 0 || seconds < videoDuration)) {
@@ -278,16 +276,7 @@ export default function LectureWorkspace({ studyPack, taskId, onBack, activeTabO
 
           {/* Action Buttons */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem', position: 'relative', flexShrink: 0 }}>
-            <a
-              href={downloadUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              style={{ textDecoration: 'none' }}
-            >
-              <Button variant="outline" size="sm" icon={Download}>
-                Download PDF
-              </Button>
-            </a>
+            <DownloadPdfButton taskId={taskId} />
 
             <Button
               variant="ghost"
@@ -311,30 +300,13 @@ export default function LectureWorkspace({ studyPack, taskId, onBack, activeTabO
                 width: '190px',
                 zIndex: 50
               }}>
-                <a
-                  href={downloadUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  style={{ textDecoration: 'none', display: 'block' }}
-                >
-                  <button style={{
-                    width: '100%',
-                    padding: '0.5rem 0.75rem',
-                    backgroundColor: 'transparent',
-                    border: 'none',
-                    color: 'var(--text-main)',
-                    fontSize: '0.825rem',
-                    fontWeight: '500',
-                    cursor: 'pointer',
-                    textAlign: 'left',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '0.5rem',
-                    borderRadius: 'var(--radius-sm)'
-                  }}>
-                    <Download size={14} /> Download Study PDF
-                  </button>
-                </a>
+                <DownloadPdfButton
+                  taskId={taskId}
+                  variant="ghost"
+                  label="Download Study PDF"
+                  onDownloaded={() => setShowActionsMenu(false)}
+                  style={{ width: '100%', justifyContent: 'flex-start' }}
+                />
               </div>
             )}
           </div>
@@ -721,7 +693,7 @@ export default function LectureWorkspace({ studyPack, taskId, onBack, activeTabO
           <QuizWorkspace quiz={quiz} taskId={taskId} onBack={() => setActiveTab('overview')} />
         )}
         {activeTab === 'flashcards' && (
-          <FlashcardsWorkspace flashcards={flashcards} onBack={() => setActiveTab('overview')} />
+          <FlashcardsWorkspace flashcards={flashcards} taskId={taskId} onBack={() => setActiveTab('overview')} />
         )}
         {activeTab === 'revision' && (
           <RevisionWorkspace

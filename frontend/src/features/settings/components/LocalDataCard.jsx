@@ -4,7 +4,7 @@ import Button from '@/components/ui/Button';
 import Modal from '@/components/ui/Modal';
 import Alert from '@/components/ui/Alert';
 import { useToast } from '@/components/ui/Toast';
-import { MAX_STORED_LECTURES, readRecentLectures, clearLocalLectureHistory } from '../lib/localData';
+import { readRecentLectures, clearLocalLectureHistory } from '../lib/localData';
 
 /**
  * What LectraAI actually stores on this device, and a safe, explicit way to

@@ -1,16 +1,13 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { lazy, Suspense, useState, useEffect, useCallback } from 'react';
 import DashboardHome from '@/features/dashboard/DashboardHome';
 import ProcessLectureHome from '@/features/dashboard/ProcessLectureHome';
 import ProcessingView from '@/components/ProcessingView';
-import LectureWorkspace from '@/components/LectureWorkspace';
 import { useToast } from '@/components/ui/Toast';
 import { LoadingPanel } from '@/components/ui/Spinner';
 import { submitYoutubeUrl, fetchTaskStatus, fetchTaskContent } from '@/api/client';
 import { useLectures } from '@/features/lecture/LectureContext';
-import {
-  RECENTS_STORAGE_KEY,
-  MAX_STORED_LECTURES,
-} from '@/features/dashboard/lib/recentLectures';
+
+const LectureWorkspace = lazy(() => import('@/components/LectureWorkspace'));
 
 /**
  * The end-to-end "paste a YouTube URL -> processing -> study workspace" flow.
@@ -172,12 +169,14 @@ export default function LectureFlow({ homeVariant = 'dashboard' }) {
       )}
 
       {view === 'dashboard' && (
-        <LectureWorkspace
-          studyPack={studyPack}
-          taskId={currentTaskId}
-          onBack={handleNewPack}
-          activeTabOverride={null}
-        />
+        <Suspense fallback={<LoadingPanel label="Opening study workspace…" minHeight="60vh" />}>
+          <LectureWorkspace
+            studyPack={studyPack}
+            taskId={currentTaskId}
+            onBack={handleNewPack}
+            activeTabOverride={null}
+          />
+        </Suspense>
       )}
     </>
   );

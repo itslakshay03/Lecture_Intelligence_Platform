@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState, useEffect } from 'react';
 import { Layers } from 'lucide-react';
 import EmptyState from '@/components/ui/EmptyState';
 import Flashcard from './Flashcard';
@@ -7,6 +7,7 @@ import FlashcardNavigation from './FlashcardNavigation';
 import FlashcardCompletion from './FlashcardCompletion';
 import CardNavigator from './CardNavigator';
 import { normalizeFlashcards, summarize, firstReviewIndex } from './lib/flashcards';
+import { recordLearningActivityApi } from '@/api/client';
 
 const EMPTY_COPY = {
   missing: 'This lecture’s study pack did not include flashcards.',
@@ -16,11 +17,11 @@ const EMPTY_COPY = {
 
 /**
  * Flashcards feature. The cards come straight from `studyPack.flashcards`.
- * "Known" / "Need review" are local UI state only — the backend has no review
- * tracking and nothing is persisted.
+ * Upon completing a review session, records real learning progress activity to the backend.
  */
-export default function FlashcardsWorkspace({ flashcards, onBack }) {
+export default function FlashcardsWorkspace({ flashcards, taskId = null, onBack }) {
   const rootRef = useRef(null);
+  const recordedRef = useRef(false);
   const norm = useMemo(() => normalizeFlashcards(flashcards), [flashcards]);
 
   const [index, setIndex] = useState(0);
@@ -30,6 +31,21 @@ export default function FlashcardsWorkspace({ flashcards, onBack }) {
 
   const total = norm.cards.length;
   const summary = useMemo(() => summarize(marks, total), [marks, total]);
+
+  useEffect(() => {
+    if (phase === 'done' && !recordedRef.current && summary.marked > 0) {
+      recordedRef.current = true;
+      recordLearningActivityApi({
+        activityType: 'flashcard_review',
+        taskId: taskId || null,
+        correctCount: summary.known,
+        totalCount: summary.marked,
+        metadata: { known: summary.known, review: summary.review, total: summary.total },
+      }).catch((err) => {
+        console.warn('Failed to record flashcard activity:', err);
+      });
+    }
+  }, [phase, summary, taskId]);
 
   const scrollTop = useCallback(() => {
     rootRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -69,6 +85,7 @@ export default function FlashcardsWorkspace({ flashcards, onBack }) {
   );
 
   const studyAgain = useCallback(() => {
+    recordedRef.current = false;
     setIndex(0);
     setFlipped(false);
     setMarks({});
@@ -77,6 +94,7 @@ export default function FlashcardsWorkspace({ flashcards, onBack }) {
   }, [scrollTop]);
 
   const review = useCallback(() => {
+    recordedRef.current = false;
     setPhase('study');
     goTo(firstReviewIndex(marks));
     scrollTop();

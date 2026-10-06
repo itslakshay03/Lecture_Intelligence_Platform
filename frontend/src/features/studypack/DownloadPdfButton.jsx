@@ -9,7 +9,14 @@ import { downloadPdfBlob } from '@/api/client';
  * Uses the authenticated downloadPdfBlob helper to ensure the JWT
  * Authorization header is passed to the protected endpoint.
  */
-export default function DownloadPdfButton({ taskId, size = 'sm', variant = 'outline', label = 'Download PDF' }) {
+export default function DownloadPdfButton({
+  taskId,
+  size = 'sm',
+  variant = 'outline',
+  label = 'Download PDF',
+  onDownloaded,
+  ...buttonProps
+}) {
   const [busy, setBusy] = useState(false);
   const toast = useToast();
 
@@ -25,7 +32,8 @@ export default function DownloadPdfButton({ taskId, size = 'sm', variant = 'outl
       document.body.appendChild(a);
       a.click();
       a.remove();
-      URL.revokeObjectURL(objUrl);
+      window.setTimeout(() => URL.revokeObjectURL(objUrl), 0);
+      onDownloaded?.();
     } catch (err) {
       console.warn('PDF download failed:', err);
       toast.error('Download failed', err.message || 'Could not download study guide PDF.');
@@ -36,6 +44,7 @@ export default function DownloadPdfButton({ taskId, size = 'sm', variant = 'outl
 
   return (
     <Button
+      {...buttonProps}
       variant={variant}
       size={size}
       icon={Download}

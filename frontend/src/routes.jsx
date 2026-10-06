@@ -1,16 +1,22 @@
-import React from 'react';
+import React, { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import AppShell from '@/layouts/AppShell';
-import DashboardPage from '@/pages/DashboardPage';
-import LectureProcessingPage from '@/pages/LectureProcessingPage';
-import LibraryPage from '@/pages/LibraryPage';
-import SearchPage from '@/pages/SearchPage';
-import SettingsPage from '@/pages/SettingsPage';
-import NotFoundPage from '@/pages/NotFoundPage';
-import LoginPage from '@/pages/LoginPage';
-import RegisterPage from '@/pages/RegisterPage';
 import ProtectedRoute from '@/features/auth/ProtectedRoute';
 import PublicOnlyRoute from '@/features/auth/PublicOnlyRoute';
+import { LoadingPanel } from '@/components/ui/Spinner';
+
+const DashboardPage = lazy(() => import('@/pages/DashboardPage'));
+const LectureProcessingPage = lazy(() => import('@/pages/LectureProcessingPage'));
+const LibraryPage = lazy(() => import('@/pages/LibraryPage'));
+const SearchPage = lazy(() => import('@/pages/SearchPage'));
+const SettingsPage = lazy(() => import('@/pages/SettingsPage'));
+const NotFoundPage = lazy(() => import('@/pages/NotFoundPage'));
+const LoginPage = lazy(() => import('@/pages/LoginPage'));
+const RegisterPage = lazy(() => import('@/pages/RegisterPage'));
+
+function RouteFallback() {
+  return <LoadingPanel label="Loading page…" minHeight="60vh" />;
+}
 
 /**
  * Route table for LectraAI.
@@ -26,7 +32,8 @@ import PublicOnlyRoute from '@/features/auth/PublicOnlyRoute';
  */
 export default function AppRoutes() {
   return (
-    <Routes>
+    <Suspense fallback={<RouteFallback />}>
+      <Routes>
       {/* Public Auth Routes */}
       <Route
         path="login"
@@ -69,6 +76,7 @@ export default function AppRoutes() {
 
         <Route path="*" element={<NotFoundPage />} />
       </Route>
-    </Routes>
+      </Routes>
+    </Suspense>
   );
 }

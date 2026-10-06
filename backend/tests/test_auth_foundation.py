@@ -247,6 +247,10 @@ def test_legacy_demo_user_migration_is_idempotent():
     demo_user_2 = ensure_demo_user()
     assert demo_user_2["id"] == demo_user_1["id"]
 
+    # Cleanup test task to prevent fixture bleed
+    from services.task_repository import delete_task
+    delete_task(unowned_task_id)
+
 
 def test_task_ownership_isolation():
     """Test tenant isolation: User A cannot own User B's task."""

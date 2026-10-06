@@ -88,6 +88,25 @@ def test_tampered_jwt_signature_returns_401():
     assert res.status_code == 401
 
 
+def test_non_access_jwt_type_returns_401():
+    """A validly signed token of another type must not authenticate as an access token."""
+    user, _, _ = create_test_user(name="Token Type Tester")
+    now = datetime.now(timezone.utc)
+    token = jwt.encode(
+        {
+            "sub": user["id"],
+            "iat": int(now.timestamp()),
+            "exp": int((now + timedelta(hours=1)).timestamp()),
+            "type": "refresh",
+        },
+        JWT_SECRET_KEY,
+        algorithm=JWT_ALGORITHM,
+    )
+
+    response = client.get("/auth/me", headers={"Authorization": f"Bearer {token}"})
+    assert response.status_code == 401
+
+
 def test_migration_idempotency_preserves_data():
     """Running initialize_database() multiple times causes zero loss or corruption."""
     user, _, _ = create_test_user(name="Preserved User")
