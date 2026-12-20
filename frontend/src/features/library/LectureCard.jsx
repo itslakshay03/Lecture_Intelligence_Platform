@@ -32,7 +32,7 @@ function Thumb({ videoId, title }) {
 export default function LectureCard({ item, onOpen }) {
   const resources = Array.isArray(item.resources) ? item.resources : [];
   const watchUrl = youtubeWatchUrl(item.videoId);
-  const title = item.title || 'Lecture study guide';
+  const title = item.title || 'Untitled Study Pack';
 
   return (
     <div className="lib-card">

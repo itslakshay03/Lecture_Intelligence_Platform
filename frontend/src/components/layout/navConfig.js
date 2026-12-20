@@ -2,13 +2,8 @@ import {
   LayoutDashboard,
   Sparkles,
   Library,
-  Search,
   Settings,
-  FileText,
-  HelpCircle,
   Layers,
-  CalendarClock,
-  Briefcase,
 } from 'lucide-react';
 
 /**
@@ -17,12 +12,9 @@ import {
  * PRIMARY_NAV — real routes, rendered as ordinary links in both the desktop
  * TopNav and the mobile drawer (Sidebar).
  *
- * STUDY_TOOL_NAV — Notes/Quiz/Flashcards/Revision/Interview do not have
- * standalone pages (they only render inside an open lecture's Study Pack).
- * These entries are shortcuts, not routes: clicking one opens the most
- * recently processed lecture's real Study Pack at that tab (via
- * openStudyTool, see features/dashboard/lib/openStudyTool.js), or sends the
- * user to /library if there is no lecture yet. No fake pages are created.
+ * STUDY_TOOLS_NAV opens the latest real Study Pack at its Overview. From
+ * there, the workspace's own tab bar provides Notes, Topics, Quiz,
+ * Flashcards, Revision, and Important Questions in one place.
  *
  * UTILITY_NAV — Search + Profile, rendered on the right of the TopNav and
  * inside the mobile drawer.
@@ -37,16 +29,8 @@ export const PRIMARY_NAV = [
     subtitle: 'Turn a lecture into a complete study pack',
   },
   {
-    id: 'process',
-    label: 'Lecture Processing',
-    to: '/process',
-    icon: Sparkles,
-    title: 'Process Lecture',
-    subtitle: 'Paste a YouTube URL to generate a study pack',
-  },
-  {
     id: 'library',
-    label: 'Lecture Library',
+    label: 'Library',
     to: '/library',
     icon: Library,
     title: 'Lecture Library',
@@ -54,23 +38,26 @@ export const PRIMARY_NAV = [
   },
 ];
 
-export const STUDY_TOOL_NAV = [
-  { id: 'studypack', label: 'Study Pack', icon: FileText, tab: 'overview' },
-  { id: 'quiz', label: 'Quiz', icon: HelpCircle, tab: 'quiz' },
-  { id: 'flashcards', label: 'Flashcards', icon: Layers, tab: 'flashcards' },
-  { id: 'revision', label: 'Revision Plan', icon: CalendarClock, tab: 'revision' },
-  { id: 'interview', label: 'Interview', icon: Briefcase, tab: 'interview' },
-];
+export const NEW_LECTURE_NAV = {
+  id: 'process',
+  label: 'New Lecture',
+  to: '/process',
+  icon: Sparkles,
+  title: 'New Lecture',
+  subtitle: 'Paste a YouTube URL to generate a study pack',
+};
+
+export const STUDY_TOOLS_NAV = {
+  id: 'study-tools',
+  label: 'Study Tools',
+  to: '/study-tools',
+  icon: Layers,
+  tab: 'overview',
+  title: 'Study Tools',
+  subtitle: 'Notes, quizzes, flashcards, revision, and important questions',
+};
 
 export const UTILITY_NAV = [
-  {
-    id: 'search',
-    label: 'Search',
-    to: '/search',
-    icon: Search,
-    title: 'Search',
-    subtitle: 'Find a lecture in your library',
-  },
   {
     id: 'settings',
     label: 'Profile',
@@ -81,7 +68,7 @@ export const UTILITY_NAV = [
   },
 ];
 
-const ROUTABLE_NAV_ITEMS = [...PRIMARY_NAV, ...UTILITY_NAV];
+const ROUTABLE_NAV_ITEMS = [...PRIMARY_NAV, NEW_LECTURE_NAV, STUDY_TOOLS_NAV, ...UTILITY_NAV];
 
 export function findNavByPath(pathname) {
   return (

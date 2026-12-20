@@ -1,4 +1,5 @@
 import os
+import json
 import uuid
 import pytest
 from pathlib import Path
@@ -13,11 +14,25 @@ from services.task_repository import (
     DB_PATH
 )
 from services.auth_service import ensure_demo_user, create_access_token
+from utils.lecture_identity import stamp_study_pack_identity
+from utils.study_pack import parse_notes_to_study_pack
 
 initialize_database()
 _demo = ensure_demo_user()
 _demo_token = create_access_token(_demo["id"], _demo["email"], _demo["name"])
 client = TestClient(app, headers={"Authorization": f"Bearer {_demo_token}"})
+
+
+def _write_verified_pack(video_id, pdf_path=None):
+    transcript = f"Transcript strictly belonging to {video_id}."
+    notes = f"# Lecture {video_id}\n\n### Overview\n{transcript}\n\n## Topic\n- {transcript}"
+    pack = parse_notes_to_study_pack(notes, video_id, transcript_text=transcript)
+    pack = stamp_study_pack_identity(pack, video_id, transcript)
+    json_path = OUTPUT_DIR / f"{video_id}.json"
+    json_path.write_text(json.dumps(pack), encoding="utf-8")
+    target_pdf = pdf_path or (OUTPUT_DIR / f"{video_id}.pdf")
+    Path(target_pdf).write_bytes(b"%PDF verified test")
+    return Path(target_pdf), json_path
 
 @pytest.fixture(autouse=True)
 def setup_test_db():
@@ -140,14 +155,11 @@ def test_download_completed_task():
     Asserts download endpoints serve files cleanly.
     """
     task_id = str(uuid.uuid4())
-    dummy_pdf_path = Path(__file__).resolve().parent / "test_notes.pdf"
-    
-    # Write dummy file
-    with open(dummy_pdf_path, "w") as f:
-        f.write("dummy pdf content")
+    video_id = "downloadtest1"
+    dummy_pdf_path, cached_json_path = _write_verified_pack(video_id)
         
-    create_task(task_id, status="completed", url="https://www.youtube.com/watch?v=dQw4w9WgXcQ")
-    update_task(task_id, status="completed", video_id="dQw4w9WgXcQ", pdf_path=str(dummy_pdf_path))
+    create_task(task_id, status="completed", url=f"https://www.youtube.com/watch?v={video_id}")
+    update_task(task_id, status="completed", video_id=video_id, pdf_path=str(dummy_pdf_path))
     
     # Verify download resolves
     response = client.get(f"/download/{task_id}")
@@ -158,6 +170,8 @@ def test_download_completed_task():
     delete_task(task_id)
     if os.path.exists(dummy_pdf_path):
         os.remove(dummy_pdf_path)
+    if os.path.exists(cached_json_path):
+        os.remove(cached_json_path)
 
 def test_download_non_completed_task():
     """
@@ -179,6 +193,7 @@ def test_cache_hit_and_miss_behavior():
     """
     video_id = "testcache99"
     cached_pdf_path = OUTPUT_DIR / f"{video_id}.pdf"
+    cached_json_path = OUTPUT_DIR / f"{video_id}.json"
     
     # Remove any existing cached files
     if os.path.exists(cached_pdf_path):
@@ -191,9 +206,8 @@ def test_cache_hit_and_miss_behavior():
     task_id_miss = data_miss["task_id"]
     assert data_miss["status"] == "pending"
     
-    # 2. Write dummy file to mock completed output
-    with open(cached_pdf_path, "w") as f:
-        f.write("cached pdf notes")
+    # 2. Write a complete, identity-verified cache entry.
+    _write_verified_pack(video_id, cached_pdf_path)
         
     # 3. Hit Scenario (file exists)
     response_hit = client.post("/youtube", json={"url": f"https://www.youtube.com/watch?v={video_id}"})
@@ -213,6 +227,8 @@ def test_cache_hit_and_miss_behavior():
     delete_task(task_id_hit)
     if os.path.exists(cached_pdf_path):
         os.remove(cached_pdf_path)
+    if os.path.exists(cached_json_path):
+        os.remove(cached_json_path)
 
 def test_get_task_content_endpoint():
     """
@@ -223,8 +239,7 @@ def test_get_task_content_endpoint():
     cached_pdf_path = OUTPUT_DIR / f"{video_id}.pdf"
     cached_json_path = OUTPUT_DIR / f"{video_id}.json"
     
-    with open(cached_pdf_path, "w") as f:
-        f.write("dummy pdf")
+    _write_verified_pack(video_id, cached_pdf_path)
         
     create_task(task_id, status="completed", url=f"https://www.youtube.com/watch?v={video_id}")
     update_task(task_id, status="completed", video_id=video_id, pdf_path=str(cached_pdf_path))

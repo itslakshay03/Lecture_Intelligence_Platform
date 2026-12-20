@@ -1,21 +1,18 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
-  MoreVertical,
-  PlayCircle,
   FileText,
   HelpCircle,
   Layers,
   Calendar,
-  Briefcase,
-  ScrollText,
-  Play,
-  ArrowRight,
+  BookOpen,
+  Clock3,
   LayoutDashboard,
-  CheckCircle2
+  Minus,
+  Plus,
+  Type,
+  Video,
 } from 'lucide-react';
-import Button from './ui/Button';
-import { Card, CardHeader, CardTitle, CardDescription, CardBody } from './ui/Card';
 import Badge from './ui/Badge';
 import { LoadingPanel } from './ui/Spinner';
 import NotesWorkspace from '@/features/studypack/NotesWorkspace';
@@ -24,24 +21,61 @@ import QuizWorkspace from '@/features/quiz/QuizWorkspace';
 import FlashcardsWorkspace from '@/features/flashcards/FlashcardsWorkspace';
 import RevisionWorkspace from '@/features/revision/RevisionWorkspace';
 import InterviewWorkspace from '@/features/interview/InterviewWorkspace';
-import TranscriptView from './TranscriptView';
-import { parseNotes, slugify } from '@/features/studypack/lib/notes';
+import LectureOverview from './LectureOverview';
 import DownloadPdfButton from '@/features/studypack/DownloadPdfButton';
+import {
+  NOTES_FONT_SIZE_MIN,
+  NOTES_FONT_SIZE_MAX,
+  readNotesFontSize,
+  writeNotesFontSize,
+} from '@/features/studypack/lib/fontSizePref';
+import { parseNotes, slugify } from '@/features/studypack/lib/notes';
+import {
+  formatTimestamp,
+  normalizeTimestamp,
+  normalizeTimestampRecords,
+  timestampFromRecord,
+} from '@/lib/timestamps';
+
+function formatHeaderDuration(seconds) {
+  const total = Number(seconds);
+  if (!Number.isFinite(total) || total <= 0) return null;
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const remainingSeconds = Math.floor(total % 60);
+  return hours > 0
+    ? `${hours}h ${minutes}m`
+    : `${minutes}m ${String(remainingSeconds).padStart(2, '0')}s`;
+}
 
 export default function LectureWorkspace({ studyPack, taskId, onBack, activeTabOverride = null, backLabel = 'Back to Dashboard' }) {
-  const [internalActiveTab, setInternalActiveTab] = useState('overview');
+  const [activeTab, setActiveTab] = useState(activeTabOverride || 'overview');
   const [seekTime, setSeekTime] = useState(0);
+  const [seekRequest, setSeekRequest] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
-  const [showActionsMenu, setShowActionsMenu] = useState(false);
+  const [notesFontSize, setNotesFontSize] = useState(readNotesFontSize);
+  const contentScrollRef = useRef(null);
 
-  const activeTab = activeTabOverride || internalActiveTab;
-  const setActiveTab = setInternalActiveTab;
+  useEffect(() => {
+    setActiveTab(activeTabOverride || 'overview');
+    setSeekTime(0);
+    setSeekRequest(0);
+    setIsPlaying(false);
+  }, [studyPack?.video_id, activeTabOverride]);
+
+  useEffect(() => {
+    contentScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [activeTab]);
+
+  useEffect(() => {
+    writeNotesFontSize(notesFontSize);
+  }, [notesFontSize]);
 
   // Real slugs of the rendered Notes sections — used to make revision-plan
   // topics clickable only when they genuinely map to a section. Kept above the
   // early return so the Hook order is stable.
-  const noteSectionSlugs = useMemo(
-    () => new Set(parseNotes(studyPack?.notes_markdown || '').sections.map((s) => s.slug)),
+  const noteSections = useMemo(
+    () => parseNotes(studyPack?.notes_markdown || '').sections,
     [studyPack],
   );
 
@@ -49,18 +83,37 @@ export default function LectureWorkspace({ studyPack, taskId, onBack, activeTabO
     return <LoadingPanel label="Loading your study pack…" minHeight="60vh" />;
   }
 
-  const { video_id, title, overview, topics, quiz, flashcards, revision_plan, interview_questions } = studyPack;
+  const { video_id, title, topics, quiz, flashcards, revision_plan, interview_questions } = studyPack;
+  const sourceMetadata = studyPack.video_metadata || studyPack.source_metadata || studyPack.metadata || {};
+  const channel = studyPack.channel || studyPack.channel_name || sourceMetadata.channel || sourceMetadata.channel_name;
+  const subject = studyPack.subject || sourceMetadata.subject;
+  const headerDuration = studyPack.video_duration_formatted || formatHeaderDuration(studyPack.video_duration);
+  const thumbnailUrl = video_id ? `https://i.ytimg.com/vi/${video_id}/mqdefault.jpg` : null;
 
   const resolveTopicToNotes = (topicText) => {
     const s = slugify(topicText || '');
-    return s && noteSectionSlugs.has(s) ? s : null;
+    if (!s) return null;
+    const matchingSection = noteSections.find((section) => section.slug === s)
+      || noteSections.find((section) => (
+        section.slug.length > 8 && s.includes(section.slug)
+      ) || (
+        s.length > 8 && section.slug.includes(s)
+      ));
+    return matchingSection?.slug || null;
   };
   const openNotesAnchor = (slug) => {
     setActiveTab('notes');
-    // Jump (not smooth) — this is a cross-tab navigation, and it runs after the
-    // Notes tab has had a frame to mount. A second pass covers slower layout.
-    const scrollToSection = () =>
-      document.getElementById(slug)?.scrollIntoView({ block: 'start' });
+    // Keep cross-tab navigation inside the Notes pane so the app shell stays put.
+    const scrollToSection = () => {
+      const node = document.getElementById(slug);
+      const scroller = node?.closest('.sp-content');
+      if (!node || !scroller) return;
+      const top = scroller.scrollTop
+        + node.getBoundingClientRect().top
+        - scroller.getBoundingClientRect().top
+        - 16;
+      scroller.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+    };
     window.setTimeout(scrollToSection, 120);
     window.setTimeout(scrollToSection, 380);
   };
@@ -78,251 +131,160 @@ export default function LectureWorkspace({ studyPack, taskId, onBack, activeTabO
     { id: 'quiz', label: 'Quiz', icon: HelpCircle, count: totalQuiz },
     { id: 'flashcards', label: 'Flashcards', icon: Layers, count: totalFlashcards },
     { id: 'revision', label: 'Revision', icon: Calendar, count: totalRevision },
-    { id: 'interview', label: 'Interview', icon: Briefcase, count: totalInterview },
-    { id: 'transcript', label: 'Transcript', icon: ScrollText, count: null }
+    { id: 'interview', label: 'Important Questions', icon: BookOpen, count: totalInterview }
   ];
 
   // Video Seek Handler
   const handleSeek = (seconds) => {
-    setSeekTime(seconds);
+    const normalized = normalizeTimestamp(seconds);
+    if (normalized === null || (studyPack.video_duration > 0 && normalized >= studyPack.video_duration)) return;
+    setSeekTime(Math.floor(normalized));
+    setSeekRequest((request) => request + 1);
     setIsPlaying(true);
     setActiveTab('overview');
   };
 
   const iframeSrc = video_id
-    ? `https://www.youtube.com/embed/${video_id}?autoplay=${isPlaying ? 1 : 0}&start=${seekTime}`
+    ? `https://www.youtube.com/embed/${video_id}?autoplay=${isPlaying ? 1 : 0}&start=${seekTime}&playsinline=1&rel=0&enablejsapi=1&lectra_seek=${seekRequest}`
     : null;
 
-  // Extract all AI-generated timestamp/topic segments across the complete lecture based on actual video duration
-  const getLectureTimestamps = () => {
+  // Keep only grounded timestamps supplied by the backend, or explicit timing
+  // attached to topics. Never manufacture evenly distributed timestamps.
+  const getLectureContentMap = () => {
     const videoDuration = studyPack?.video_duration || 0;
-
-    // 1. Prefer backend-validated grounded timestamps directly
-    if (studyPack?.timestamps && Array.isArray(studyPack.timestamps) && studyPack.timestamps.length > 0) {
-      return studyPack.timestamps
-        .filter(t => videoDuration <= 0 || (t.sec >= 0 && t.sec < videoDuration))
-        .sort((a, b) => a.sec - b.sec);
+    const canonical = Array.isArray(studyPack?.content_map) ? studyPack.content_map : null;
+    if (canonical) {
+      return canonical.map((item) => {
+        const seconds = timestampFromRecord(item);
+        const valid = seconds !== null && (videoDuration <= 0 || seconds < videoDuration);
+        return {
+          ...item,
+          label: item?.label || item?.title || 'Lecture section',
+          sec: valid ? Math.floor(seconds) : null,
+          start_seconds: valid ? Math.floor(seconds) : null,
+          time: valid ? formatTimestamp(seconds) : null,
+        };
+      }).filter((item) => item.sec !== null);
     }
 
-    // 2. Derive topic timestamps across the video duration for all topics
-    if (topics && topics.length > 0) {
-      const list = [
-        { time: '00:00', sec: 0, label: 'Lecture Introduction & Overview' }
-      ];
-
-      const totalDur = videoDuration > 0 ? videoDuration : 3600;
-      const step = totalDur / (topics.length + 1);
-
-      topics.forEach((t, i) => {
-        let timeStr = t.timestamp || t.time;
-        let seconds = t.seconds !== undefined ? t.seconds : (t.sec !== undefined ? t.sec : null);
-
-        // Check if topic title or content contains an explicit timestamp
-        if (!timeStr && (t.title || t.content)) {
-          const match = (t.title + ' ' + (t.content || '')).match(/\[?⏱?\s*(\d{1,2}):(\d{2})\]?/);
-          if (match) {
-            timeStr = `${match[1].padStart(2, '0')}:${match[2]}`;
-            seconds = parseInt(match[1], 10) * 60 + parseInt(match[2], 10);
-          }
-        }
-
-        // If no explicit timestamp is attached, distribute chronologically across video duration
-        if (seconds === null || seconds === undefined) {
-          seconds = Math.round((i + 1) * step);
-          const mStr = String(Math.floor(seconds / 60)).padStart(2, '0');
-          const sStr = String(seconds % 60).padStart(2, '0');
-          timeStr = `${mStr}:${sStr}`;
-        }
-
-        // Clean any leading emojis or decorative icons from title
-        const cleanTitle = t.title
-          ? t.title.replace(/^[^\p{L}\p{N}]+/u, '').trim()
-          : `Topic ${i + 1}`;
-
-        if (seconds > 0 && (videoDuration <= 0 || seconds < videoDuration)) {
-          list.push({
-            time: timeStr || `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`,
-            sec: seconds,
-            label: cleanTitle || `Topic ${i + 1}`
-          });
-        }
-      });
-
-      // Sort chronologically (earliest timestamp first)
-      list.sort((a, b) => a.sec - b.sec);
-      return list;
-    }
-
-    return [
-      { time: '00:00', sec: 0, label: 'Lecture Introduction & Overview' }
-    ];
+    const grounded = normalizeTimestampRecords(studyPack?.timestamps, videoDuration);
+    if (grounded.length > 0) return grounded;
+    return (topics || []).map((topic) => {
+      const seconds = timestampFromRecord(topic);
+      const valid = seconds !== null && (videoDuration <= 0 || seconds < videoDuration);
+      return {
+        label: topic?.title || 'Lecture section',
+        description: topic?.key_points?.[0] || '',
+        sec: valid ? Math.floor(seconds) : null,
+        start_seconds: valid ? Math.floor(seconds) : null,
+        time: valid ? formatTimestamp(seconds) : null,
+      };
+    });
   };
 
-  const timestamps = getLectureTimestamps();
+  const contentMap = getLectureContentMap();
 
-  // Polished Study Resources Launcher definitions
-  const studyResourceLaunchers = [
-    {
-      id: 'notes',
-      title: 'Study Notes',
-      desc: 'Structured lecture notes, diagrams & key definitions',
-      badge: 'Grounded Notes',
-      icon: FileText,
-      color: 'var(--accent-primary)',
-      onClick: () => setActiveTab('notes')
-    },
-    {
-      id: 'quiz',
-      title: 'Interactive Quiz',
-      desc: `${totalQuiz} conceptual MCQs with instant explanations`,
-      badge: `${totalQuiz} Questions`,
-      icon: HelpCircle,
-      color: '#10b981',
-      onClick: () => setActiveTab('quiz')
-    },
-    {
-      id: 'flashcards',
-      title: 'Active Recall Flashcards',
-      desc: `${totalFlashcards} interactive 3D review cards`,
-      badge: `${totalFlashcards} Cards`,
-      icon: Layers,
-      color: '#f59e0b',
-      onClick: () => setActiveTab('flashcards')
-    },
-    {
-      id: 'interview',
-      title: 'Interview Preparation',
-      desc: `${totalInterview} questions grouped by difficulty (Easy, Med, Hard)`,
-      badge: `${totalInterview} Qs`,
-      icon: Briefcase,
-      color: '#8b5cf6',
-      onClick: () => setActiveTab('interview')
-    },
-    {
-      id: 'revision',
-      title: 'Spaced Revision Plan',
-      desc: `${totalRevision} timed review stages (24h, 3d, 7d, 14d, 30d)`,
-      badge: `${totalRevision} Stages`,
-      icon: Calendar,
-      color: '#06b6d4',
-      onClick: () => setActiveTab('revision')
+  // A topic can carry its own grounded timestamp or match a timestamped
+  // content-map section. We deliberately do not invent a time when neither is
+  // available, because an inaccurate video jump is worse than a disabled one.
+  const resolveTopicTimestamp = (topic) => {
+    const videoDuration = studyPack?.video_duration || 0;
+    const directSeconds = timestampFromRecord(topic);
+    if (directSeconds !== null && (videoDuration <= 0 || directSeconds < videoDuration)) {
+      return Math.floor(directSeconds);
     }
-  ];
+
+    const topicSlug = slugify(topic?.title || '');
+    if (!topicSlug) return null;
+    const matchingSection = contentMap.find((item) => {
+      const sectionSlug = slugify(item?.label || item?.title || '');
+      return sectionSlug === topicSlug
+        || (sectionSlug.length > 8 && topicSlug.includes(sectionSlug))
+        || (topicSlug.length > 8 && sectionSlug.includes(topicSlug));
+    });
+    return matchingSection?.sec ?? null;
+  };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: '100vh', backgroundColor: 'var(--bg-main)' }}>
-      {/* 1. Refined Compact Lecture Workspace Header */}
-      <header style={{
-        backgroundColor: 'var(--bg-card)',
-        borderBottom: '1px solid var(--border-color)',
-        padding: '0.875rem 2rem 0 2rem',
-        position: 'sticky',
-        top: 0,
-        zIndex: 30
-      }}>
-        <div style={{
-          maxWidth: '1280px',
-          margin: '0 auto',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: '1rem'
-        }}>
-          {/* Back link & Lecture Title with clean overflow handling */}
-          <div style={{ minWidth: 0, flex: '1 1 500px' }}>
-            <button
-              onClick={onBack}
-              style={{
-                backgroundColor: 'transparent',
-                border: 'none',
-                color: 'var(--text-muted)',
-                fontSize: '0.8rem',
-                fontWeight: '600',
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.35rem',
-                marginBottom: '0.25rem',
-                padding: 0
-              }}
-              onMouseEnter={(e) => e.currentTarget.style.color = 'var(--text-main)'}
-              onMouseLeave={(e) => e.currentTarget.style.color = 'var(--text-muted)'}
-            >
-              <ArrowLeft size={14} /> {backLabel}
-            </button>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', minWidth: 0 }}>
-              <h1
-                title={title || 'Lecture Study Workspace'}
-                style={{
-                  fontSize: '1.25rem',
-                  fontWeight: '800',
-                  color: 'var(--text-main)',
-                  letterSpacing: '-0.02em',
-                  lineHeight: '1.3',
-                  margin: 0,
-                  whiteSpace: 'nowrap',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  maxWidth: '680px'
-                }}
+    <div style={{
+      display: 'flex',
+      flexDirection: 'column',
+      height: 'calc(100dvh - var(--topbar-height))',
+      minHeight: 0,
+      overflow: 'hidden',
+      backgroundColor: 'var(--bg-main)'
+    }}>
+      {/* Lecture identity and the study tools form one compact, two-row header. */}
+      <header className="workspace-header">
+        <div className="workspace-header-main">
+          <div className="workspace-title-row">
+            {onBack && (
+              <button
+                onClick={onBack}
+                className="workspace-back-button"
+                aria-label={backLabel}
+                title={backLabel}
               >
-                {title || 'Lecture Study Workspace'}
-              </h1>
-              <Badge variant="indigo" style={{ flexShrink: 0 }}>YouTube Lecture</Badge>
+                <ArrowLeft size={14} /> {backLabel}
+              </button>
+            )}
+
+            <div className="workspace-thumb" aria-hidden="true">
+              {thumbnailUrl && (
+                <img
+                  src={thumbnailUrl}
+                  alt=""
+                  onError={(event) => { event.currentTarget.style.display = 'none'; }}
+                />
+              )}
+              <Video size={20} />
+            </div>
+
+            <div className="workspace-title-copy">
+              <div className="workspace-title-line">
+                <h1 title={title || 'Lecture Study Workspace'}>
+                  {title || 'Lecture Study Workspace'}
+                </h1>
+                <Badge variant="indigo" className="workspace-source-badge">YouTube Lecture</Badge>
+              </div>
+              <div className="workspace-lecture-meta" aria-label="Lecture details">
+                {subject && <span><BookOpen size={13} /> {subject}</span>}
+                {channel && <span><Video size={13} /> {channel}</span>}
+                {headerDuration && <span><Clock3 size={13} /> {headerDuration}</span>}
+              </div>
             </div>
           </div>
 
-          {/* Action Buttons */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem', position: 'relative', flexShrink: 0 }}>
-            <DownloadPdfButton taskId={taskId} />
-
-            <Button
-              variant="ghost"
-              size="sm"
-              icon={MoreVertical}
-              onClick={() => setShowActionsMenu(!showActionsMenu)}
-              aria-label="More actions"
-            />
-
-            {showActionsMenu && (
-              <div style={{
-                position: 'absolute',
-                top: '100%',
-                right: 0,
-                marginTop: '0.5rem',
-                backgroundColor: 'var(--bg-card)',
-                border: '1px solid var(--border-color)',
-                borderRadius: 'var(--radius-md)',
-                boxShadow: 'var(--shadow-md)',
-                padding: '0.375rem',
-                width: '190px',
-                zIndex: 50
-              }}>
-                <DownloadPdfButton
-                  taskId={taskId}
-                  variant="ghost"
-                  label="Download Study PDF"
-                  onDownloaded={() => setShowActionsMenu(false)}
-                  style={{ width: '100%', justifyContent: 'flex-start' }}
-                />
+          {activeTab === 'notes' && (
+            <div className="workspace-notes-actions" aria-label="Notes reading controls">
+              <span className="sp-reading-size-label">
+                <Type size={14} /> Text size
+              </span>
+              <div className="sp-fontctl" role="group" aria-label="Text size">
+                <button
+                  type="button"
+                  onClick={() => setNotesFontSize((size) => Math.max(NOTES_FONT_SIZE_MIN, size - 1))}
+                  aria-label="Smaller text"
+                  disabled={notesFontSize <= NOTES_FONT_SIZE_MIN}
+                >
+                  <Minus size={14} />
+                </button>
+                <span>{notesFontSize}px</span>
+                <button
+                  type="button"
+                  onClick={() => setNotesFontSize((size) => Math.min(NOTES_FONT_SIZE_MAX, size + 1))}
+                  aria-label="Larger text"
+                  disabled={notesFontSize >= NOTES_FONT_SIZE_MAX}
+                >
+                  <Plus size={14} />
+                </button>
               </div>
-            )}
-          </div>
+              {taskId && <DownloadPdfButton taskId={taskId} className="workspace-download-button" />}
+            </div>
+          )}
         </div>
 
-        {/* 2. Refined Resource Navigation Tabs with Clean Subtle Borders */}
-        <div style={{
-          maxWidth: '1280px',
-          margin: '0.75rem auto 0 auto',
-          display: 'flex',
-          gap: '0.25rem',
-          overflowX: 'auto',
-          borderTop: '1px solid var(--border-subtle)',
-          paddingTop: '0.35rem',
-          scrollbarWidth: 'none'
-        }}>
+        <nav className="workspace-tabs lai-no-scrollbar" aria-label="Study tools">
           {navTabs.map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
@@ -330,370 +292,68 @@ export default function LectureWorkspace({ studyPack, taskId, onBack, activeTabO
               <button
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id)}
-                style={{
-                  backgroundColor: isActive ? 'var(--accent-light)' : 'transparent',
-                  color: isActive ? 'var(--accent-primary)' : 'var(--text-muted)',
-                  border: 'none',
-                  borderBottom: `2px solid ${isActive ? 'var(--accent-primary)' : 'transparent'}`,
-                  padding: '0.5rem 0.875rem',
-                  borderRadius: 'var(--radius-sm) var(--radius-sm) 0 0',
-                  fontSize: '0.825rem',
-                  fontWeight: isActive ? '700' : '500',
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '0.45rem',
-                  whiteSpace: 'nowrap',
-                  transition: 'all 0.15s ease-in-out'
-                }}
-                onMouseEnter={(e) => {
-                  if (!isActive) e.currentTarget.style.color = 'var(--text-main)';
-                }}
-                onMouseLeave={(e) => {
-                  if (!isActive) e.currentTarget.style.color = 'var(--text-muted)';
-                }}
+                className={`workspace-tab${isActive ? ' is-active' : ''}`}
               >
-                <Icon size={14} style={{ color: isActive ? 'var(--accent-primary)' : 'inherit' }} />
+                <Icon size={15} />
                 <span>{tab.label}</span>
                 {tab.count !== null && (
-                  <span style={{
-                    fontSize: '0.7rem',
-                    fontWeight: '700',
-                    backgroundColor: isActive ? 'var(--accent-primary)' : 'var(--border-subtle)',
-                    color: isActive ? '#ffffff' : 'var(--text-muted)',
-                    padding: '1px 6px',
-                    borderRadius: 'var(--radius-full)'
-                  }}>
+                  <span className="workspace-tab-count">
                     {tab.count}
                   </span>
                 )}
               </button>
             );
           })}
-        </div>
+        </nav>
       </header>
 
       {/* 3. Main Workspace Area */}
-      <main style={{ flex: 1, overflowY: 'auto' }}>
-        {/* Overview Tab (Polished AI Study Desk Layout) */}
+      <main
+        ref={contentScrollRef}
+        style={{
+          flex: 1,
+          minHeight: 0,
+          overflowY: ['notes', 'quiz', 'flashcards', 'interview'].includes(activeTab) ? 'hidden' : 'auto',
+          overscrollBehavior: 'contain',
+          scrollbarGutter: 'stable'
+        }}
+      >
+        {/* Overview: lecture structure first, source video second */}
         {activeTab === 'overview' && (
-          <div style={{ maxWidth: '1280px', margin: '0 auto', padding: '2rem 2rem 4rem 2rem' }}>
-            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.35fr) minmax(0, 1fr)', gap: '2rem', alignItems: 'flex-start' }}>
-              
-              {/* LEFT COLUMN: Primary Lecture Video + Timestamp-Linked Learning */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '1.75rem', minWidth: 0 }}>
-                
-                {/* 1. Video Card (Primary Visual Surface) */}
-                <Card style={{ overflow: 'hidden' }}>
-                  <CardHeader style={{ padding: '1rem 1.25rem', borderBottom: '1px solid var(--border-color)' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                        <PlayCircle size={16} style={{ color: 'var(--accent-primary)' }} />
-                        <CardTitle style={{ fontSize: '1rem' }}>Lecture Recording</CardTitle>
-                      </div>
-                      <Badge variant="slate">Video Stream</Badge>
-                    </div>
-                  </CardHeader>
-                  <CardBody style={{ padding: 0 }}>
-                    {video_id ? (
-                      <div style={{ position: 'relative', paddingBottom: '56.25%', height: 0, overflow: 'hidden', backgroundColor: '#0f172a' }}>
-                        <iframe
-                          src={iframeSrc}
-                          title="YouTube Lecture Player"
-                          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                          allowFullScreen
-                          style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', border: 'none' }}
-                        />
-                      </div>
-                    ) : (
-                      <div style={{ padding: '3.5rem 2rem', textAlign: 'center', color: 'var(--text-muted)' }}>
-                        <PlayCircle size={44} style={{ marginBottom: '0.5rem', color: 'var(--border-color)' }} />
-                        <p style={{ fontSize: '0.9rem', margin: 0 }}>No video link available for playback.</p>
-                      </div>
-                    )}
-                  </CardBody>
-                </Card>
-
-                {/* 2. Timestamp-Linked Learning Card (Scrollable Panel for Complete Lecture) */}
-                <Card>
-                  <CardHeader style={{ padding: '1.25rem 1.25rem 0.75rem 1.25rem' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                      <div>
-                        <CardTitle style={{ fontSize: '1.05rem' }}>Timestamp-Linked Learning</CardTitle>
-                        <CardDescription style={{ fontSize: '0.825rem' }}>
-                          Jump directly to important moments in the lecture
-                        </CardDescription>
-                      </div>
-                      <Badge variant="indigo">{timestamps.length} Key Moments</Badge>
-                    </div>
-                  </CardHeader>
-                  <CardBody style={{ padding: '0.5rem 1.25rem 1.25rem 1.25rem' }}>
-                    <div style={{
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: '0.5rem',
-                      maxHeight: '440px',
-                      overflowY: 'auto',
-                      paddingRight: '0.35rem',
-                      scrollbarWidth: 'thin'
-                    }}>
-                      {timestamps.map((ts, idx) => {
-                        const isActive = isPlaying && seekTime === ts.sec;
-                        return (
-                          <div
-                            key={idx}
-                            onClick={() => handleSeek(ts.sec)}
-                            style={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'space-between',
-                              gap: '0.75rem',
-                              padding: '0.625rem 0.875rem',
-                              borderRadius: 'var(--radius-md)',
-                              backgroundColor: isActive ? 'var(--accent-light)' : 'var(--bg-main)',
-                              border: `1px solid ${isActive ? 'var(--accent-primary)' : 'var(--border-color)'}`,
-                              cursor: 'pointer',
-                              transition: 'all 0.15s ease-in-out'
-                            }}
-                            onMouseEnter={(e) => {
-                              if (!isActive) {
-                                e.currentTarget.style.borderColor = 'var(--accent-primary)';
-                                e.currentTarget.style.backgroundColor = 'var(--accent-light)';
-                              }
-                            }}
-                            onMouseLeave={(e) => {
-                              if (!isActive) {
-                                e.currentTarget.style.borderColor = 'var(--border-color)';
-                                e.currentTarget.style.backgroundColor = 'var(--bg-main)';
-                              }
-                            }}
-                          >
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', minWidth: 0 }}>
-                            <div style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '0.25rem',
-                              backgroundColor: 'var(--accent-primary)',
-                              color: '#ffffff',
-                              fontSize: '0.75rem',
-                              fontWeight: '700',
-                              padding: '2px 7px',
-                              borderRadius: 'var(--radius-sm)',
-                              flexShrink: 0
-                            }}>
-                              <Play size={10} fill="#ffffff" />
-                              <span>{ts.time}</span>
-                            </div>
-
-                            <span style={{
-                              fontSize: '0.85rem',
-                              fontWeight: '600',
-                              color: 'var(--text-main)',
-                              whiteSpace: 'nowrap',
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis'
-                            }}>
-                              {ts.label}
-                            </span>
-                          </div>
-
-                          <span style={{ fontSize: '0.75rem', fontWeight: '600', color: 'var(--accent-primary)', flexShrink: 0 }}>
-                            Play ▶
-                          </span>
-                        </div>
-                      );
-                      })}
-                    </div>
-                  </CardBody>
-                </Card>
-
-              </div>
-
-              {/* RIGHT COLUMN: Lecture Overview + Study Materials Launcher */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '1.75rem', minWidth: 0 }}>
-                
-                {/* 1. Lecture Overview Card */}
-                <Card>
-                  <CardHeader style={{ padding: '1.25rem 1.25rem 0.75rem 1.25rem' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.25rem' }}>
-                      <CardTitle style={{ fontSize: '1.05rem' }}>Lecture Overview</CardTitle>
-                      <Badge variant="slate">Core Summary</Badge>
-                    </div>
-                    <CardDescription style={{ fontSize: '0.825rem' }}>
-                      AI-extracted technical overview from lecture transcript
-                    </CardDescription>
-                  </CardHeader>
-                  <CardBody style={{ padding: '0.5rem 1.25rem 1.25rem 1.25rem' }}>
-                    <p style={{
-                      fontSize: '0.9rem',
-                      color: 'var(--text-main)',
-                      lineHeight: '1.65',
-                      margin: 0,
-                      backgroundColor: 'var(--bg-main)',
-                      padding: '1rem',
-                      borderRadius: 'var(--radius-md)',
-                      border: '1px solid var(--border-color)'
-                    }}>
-                      {overview || "Comprehensive technical study notes generated from the lecture recording."}
-                    </p>
-
-                    {/* Quick Metadata Chips */}
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '1rem' }}>
-                      <span style={{
-                        fontSize: '0.75rem',
-                        fontWeight: '600',
-                        color: 'var(--text-muted)',
-                        backgroundColor: 'var(--bg-main)',
-                        padding: '4px 8px',
-                        borderRadius: 'var(--radius-sm)',
-                        border: '1px solid var(--border-color)',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '0.35rem'
-                      }}>
-                        <Layers size={12} /> {totalTopics} Topics
-                      </span>
-
-                      <span style={{
-                        fontSize: '0.75rem',
-                        fontWeight: '600',
-                        color: 'var(--text-muted)',
-                        backgroundColor: 'var(--bg-main)',
-                        padding: '4px 8px',
-                        borderRadius: 'var(--radius-sm)',
-                        border: '1px solid var(--border-color)',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '0.35rem'
-                      }}>
-                        <HelpCircle size={12} /> {totalQuiz} Quiz Questions
-                      </span>
-
-                      <span style={{
-                        fontSize: '0.75rem',
-                        fontWeight: '600',
-                        color: 'var(--text-muted)',
-                        backgroundColor: 'var(--bg-main)',
-                        padding: '4px 8px',
-                        borderRadius: 'var(--radius-sm)',
-                        border: '1px solid var(--border-color)',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '0.35rem'
-                      }}>
-                        <CheckCircle2 size={12} /> Grounded Notes
-                      </span>
-                    </div>
-                  </CardBody>
-                </Card>
-
-                {/* 2. Refined Study Materials Launcher */}
-                <Card>
-                  <CardHeader style={{ padding: '1.25rem 1.25rem 0.75rem 1.25rem' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.25rem' }}>
-                      <CardTitle style={{ fontSize: '1.05rem' }}>Study Materials</CardTitle>
-                      <span style={{ fontSize: '0.75rem', fontWeight: '700', color: 'var(--accent-primary)' }}>
-                        All Resources Ready
-                      </span>
-                    </div>
-                    <CardDescription style={{ fontSize: '0.825rem' }}>
-                      AI-generated resources for this lecture
-                    </CardDescription>
-                  </CardHeader>
-
-                  <CardBody style={{ padding: '0.5rem 1.25rem 1.25rem 1.25rem' }}>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.625rem' }}>
-                      {studyResourceLaunchers.map((res) => {
-                        const Icon = res.icon;
-                        return (
-                          <div
-                            key={res.id}
-                            onClick={res.onClick}
-                            style={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'space-between',
-                              padding: '0.875rem 1rem',
-                              borderRadius: 'var(--radius-md)',
-                              backgroundColor: 'var(--bg-main)',
-                              border: '1px solid var(--border-color)',
-                              cursor: 'pointer',
-                              transition: 'all 0.15s ease-in-out'
-                            }}
-                            onMouseEnter={(e) => {
-                              e.currentTarget.style.borderColor = 'var(--accent-primary)';
-                              e.currentTarget.style.backgroundColor = 'var(--accent-light)';
-                              e.currentTarget.style.transform = 'translateY(-1px)';
-                            }}
-                            onMouseLeave={(e) => {
-                              e.currentTarget.style.borderColor = 'var(--border-color)';
-                              e.currentTarget.style.backgroundColor = 'var(--bg-main)';
-                              e.currentTarget.style.transform = 'none';
-                            }}
-                          >
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.875rem' }}>
-                              <div style={{
-                                width: '36px',
-                                height: '36px',
-                                borderRadius: 'var(--radius-md)',
-                                backgroundColor: 'var(--bg-card)',
-                                border: '1px solid var(--border-color)',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                color: res.color,
-                                flexShrink: 0
-                              }}>
-                                <Icon size={18} />
-                              </div>
-
-                              <div>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                                  <h4 style={{ margin: 0, fontSize: '0.875rem', fontWeight: '700', color: 'var(--text-main)' }}>
-                                    {res.title}
-                                  </h4>
-                                  <span style={{
-                                    fontSize: '0.7rem',
-                                    fontWeight: '700',
-                                    padding: '1px 6px',
-                                    borderRadius: 'var(--radius-full)',
-                                    backgroundColor: 'var(--border-subtle)',
-                                    color: 'var(--text-muted)'
-                                  }}>
-                                    {res.badge}
-                                  </span>
-                                </div>
-                                <p style={{ margin: '0.15rem 0 0 0', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                                  {res.desc}
-                                </p>
-                              </div>
-                            </div>
-
-                            <ArrowRight size={16} style={{ color: 'var(--text-muted)' }} />
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </CardBody>
-                </Card>
-
-              </div>
-            </div>
-          </div>
+          <LectureOverview
+            studyPack={studyPack}
+            contentMap={contentMap}
+            iframeSrc={iframeSrc}
+            seekTime={seekTime}
+            isPlaying={isPlaying}
+            onSeek={handleSeek}
+          />
         )}
 
         {/* Resource Tabs Renderers */}
         {activeTab === 'notes' && (
-          <NotesWorkspace studyPack={studyPack} taskId={taskId} onSeek={handleSeek} />
+          <NotesWorkspace studyPack={studyPack} taskId={taskId} onSeek={handleSeek} fontSize={notesFontSize} />
         )}
         {activeTab === 'topics' && (
-          <TopicsView topics={topics} onSelectTopic={() => setActiveTab('notes')} />
+          <TopicsView
+            topics={topics}
+            resolveVideoTimestamp={resolveTopicTimestamp}
+            onViewNotes={(topic) => {
+              const notesSlug = resolveTopicToNotes(topic?.title);
+              if (notesSlug) openNotesAnchor(notesSlug);
+              else setActiveTab('notes');
+            }}
+            onJumpVideo={(topic) => {
+              const seconds = resolveTopicTimestamp(topic);
+              if (seconds !== null) handleSeek(seconds);
+            }}
+          />
         )}
         {activeTab === 'quiz' && (
           <QuizWorkspace quiz={quiz} taskId={taskId} onBack={() => setActiveTab('overview')} />
         )}
         {activeTab === 'flashcards' && (
-          <FlashcardsWorkspace flashcards={flashcards} taskId={taskId} onBack={() => setActiveTab('overview')} />
+          <FlashcardsWorkspace key={taskId || video_id} flashcards={flashcards} taskId={taskId} onBack={() => setActiveTab('overview')} />
         )}
         {activeTab === 'revision' && (
           <RevisionWorkspace
@@ -704,15 +364,7 @@ export default function LectureWorkspace({ studyPack, taskId, onBack, activeTabO
           />
         )}
         {activeTab === 'interview' && (
-          <InterviewWorkspace interview={interview_questions} onBack={() => setActiveTab('overview')} />
-        )}
-        {activeTab === 'transcript' && (
-          <TranscriptView
-            videoId={video_id}
-            timestamps={studyPack.timestamps}
-            duration={studyPack.video_duration}
-            onSeekVideo={handleSeek}
-          />
+          <InterviewWorkspace interview={interview_questions} topics={topics} lectureTitle={title} />
         )}
       </main>
     </div>

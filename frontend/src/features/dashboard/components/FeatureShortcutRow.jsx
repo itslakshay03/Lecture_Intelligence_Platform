@@ -1,11 +1,11 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
-import { FileText, Layers as TopicsIcon, HelpCircle, Layers, Calendar, Briefcase } from 'lucide-react';
+import { FileText, Layers as TopicsIcon, HelpCircle, Layers, Calendar, BookOpen } from 'lucide-react';
 import { openStudyTool } from '../lib/openStudyTool';
 
 /**
  * Compact capability cards. These do not route to standalone pages — Notes/
- * Topics/Quiz/Flashcards/Revision/Interview only exist inside an open
+ * Topics/Quiz/Flashcards/Revision/Important Questions only exist inside an open
  * lecture's Study Pack, so every card opens the most recent real lecture at
  * that tab via openStudyTool (or sends the user to Library if there isn't
  * one yet). Colors match the existing per-resource palette already used in
@@ -17,7 +17,7 @@ const FEATURES = [
   { id: 'quiz', tab: 'quiz', label: 'Quiz', desc: 'MCQs to test your knowledge', icon: HelpCircle, color: '#10b981' },
   { id: 'flashcards', tab: 'flashcards', label: 'Flashcards', desc: 'Quick revision flashcards', icon: Layers, color: '#f59e0b' },
   { id: 'revision', tab: 'revision', label: 'Revision Plan', desc: 'Personalized study schedule', icon: Calendar, color: '#06b6d4' },
-  { id: 'interview', tab: 'interview', label: 'Interview', desc: 'Practice interview questions', icon: Briefcase, color: '#8b5cf6' },
+  { id: 'interview', tab: 'interview', label: 'Important Questions', desc: 'Exam-focused questions & answers', icon: BookOpen, color: '#8b5cf6' },
 ];
 
 export default function FeatureShortcutRow() {

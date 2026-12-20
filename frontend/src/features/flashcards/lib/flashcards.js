@@ -2,7 +2,9 @@
  * Flashcard data helpers. Operates only on the real `flashcards` array from
  * `fetchTaskContent` — nothing is generated or invented.
  *
- * Backend shape (per card): { id, front, back }
+ * Preferred backend shape: { id, front, back, topic?, explanation? }. Legacy
+ * question/answer and term/definition aliases are accepted so saved decks do
+ * not disappear during schema upgrades.
  */
 
 /** Strip stray markdown / HTML syntax from a card face. */
@@ -34,10 +36,18 @@ export function normalizeFlashcards(raw) {
   const cards = [];
   raw.forEach((c, i) => {
     if (!c || typeof c !== 'object') return;
-    const front = cleanText(c.front);
-    const back = cleanText(c.back);
+    const front = cleanText(c.front || c.question || c.term || c.prompt);
+    const back = cleanText(c.back || c.answer || c.definition || c.response);
     if (!front || !back) return;
-    cards.push({ id: c.id || `fc-${i + 1}`, front, back });
+    const topic = cleanText(c.topic || c.category || '');
+    const explanation = cleanText(c.explanation || '');
+    cards.push({
+      id: c.id || `fc-${i + 1}`,
+      front,
+      back,
+      ...(topic ? { topic } : {}),
+      ...(explanation ? { explanation } : {}),
+    });
   });
 
   if (cards.length === 0) return { ok: false, cards: [], reason: 'invalid' };

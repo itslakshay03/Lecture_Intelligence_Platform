@@ -1,5 +1,6 @@
 import os
 import json
+import re
 import sqlite3
 import logging
 from datetime import datetime, timezone, timedelta
@@ -9,6 +10,54 @@ from config import DB_PATH, DB_DIR, OUTPUT_DIR
 # Setup structured logger
 logger = logging.getLogger("task_repository")
 logger.setLevel(logging.INFO)
+
+_SAFE_VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_GENERIC_TITLES = {
+    "lecture study notes",
+    "lecture study guide",
+    "study notes",
+    "study guide",
+    "untitled study pack",
+}
+
+
+def is_generic_lecture_title(value: Any) -> bool:
+    """Returns True for generated placeholder titles, not real source titles."""
+    normalized = re.sub(r"\s+", " ", str(value or "")).strip().lower()
+    return not normalized or normalized in _GENERIC_TITLES
+
+
+def get_cached_study_pack_title(video_id: Optional[str]) -> Optional[str]:
+    """Returns a stored study-pack title without exposing or trusting raw IDs."""
+    if not video_id or not _SAFE_VIDEO_ID.fullmatch(video_id):
+        return None
+    json_path = OUTPUT_DIR / f"{video_id}.json"
+    try:
+        with open(json_path, "r", encoding="utf-8") as handle:
+            study_pack = json.load(handle)
+        from utils.lecture_identity import validate_study_pack_identity
+        validate_study_pack_identity(study_pack, video_id)
+        title = study_pack.get("title")
+        if not isinstance(title, str) or is_generic_lecture_title(title):
+            return None
+        clean_title = title.strip()
+        if video_id.lower() in clean_title.lower():
+            return None
+        return clean_title
+    except (OSError, json.JSONDecodeError, AttributeError, ValueError):
+        return None
+
+
+def resolve_task_title(task: Dict[str, Any]) -> str:
+    """Prefers persisted titles, then cached pack metadata, then a safe label."""
+    stored_title = task.get("title")
+    video_id = task.get("video_id")
+    if isinstance(stored_title, str) and not is_generic_lecture_title(stored_title):
+        clean_title = stored_title.strip()
+        if not video_id or str(video_id).lower() not in clean_title.lower():
+            return clean_title
+    return get_cached_study_pack_title(video_id) or "Untitled Study Pack"
+
 
 def _get_connection() -> sqlite3.Connection:
     """
@@ -40,6 +89,10 @@ _RESEARCH_COLUMNS = {
 _AUTH_COLUMNS = {
     "user_id": "TEXT",
     "title": "TEXT",
+}
+
+_IDENTITY_COLUMNS = {
+    "source_url": "TEXT",
 }
 
 
@@ -91,6 +144,7 @@ def initialize_database() -> None:
             """)
             _ensure_columns(conn, "tasks", _RESEARCH_COLUMNS)
             _ensure_columns(conn, "tasks", _AUTH_COLUMNS)
+            _ensure_columns(conn, "tasks", _IDENTITY_COLUMNS)
             conn.execute("CREATE INDEX IF NOT EXISTS idx_tasks_user_id ON tasks(user_id);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_tasks_user_created_at ON tasks(user_id, created_at DESC);")
 
@@ -138,6 +192,7 @@ def create_task(
     url: str,
     user_id: Optional[str] = None,
     title: Optional[str] = None,
+    video_id: Optional[str] = None,
 ) -> None:
     """
     Saves a new background task tracker record.
@@ -154,10 +209,16 @@ def create_task(
         with _get_connection() as conn:
             conn.execute(
                 """
-                INSERT INTO tasks (task_id, status, message, user_id, title, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO tasks (
+                    task_id, video_id, source_url, status, message,
+                    user_id, title, created_at, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (task_id, status, f"Task created for URL: {url}", user_id, title, now, now)
+                (
+                    task_id, video_id, url, status, f"Task created for URL: {url}",
+                    user_id, title, now, now,
+                )
             )
             conn.commit()
             logger.info(f"Task {task_id} successfully created in SQLite.")
@@ -536,6 +597,55 @@ def list_user_tasks(user_id: str, limit: int = 100) -> List[Dict[str, Any]]:
         raise
 
 
+def deduplicate_lecture_tasks(tasks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Returns one canonical library row per YouTube video.
+
+    A completed task wins over an in-progress/failed retry. Within the same
+    status class, the newest row wins. Tasks without a video ID remain unique.
+    """
+    status_priority = {"completed": 3, "processing": 2, "pending": 1, "failed": 0}
+    chosen: Dict[str, Dict[str, Any]] = {}
+    order: List[str] = []
+    for task in tasks:
+        video_id = str(task.get("video_id") or "").strip()
+        key = f"video:{video_id}" if video_id else f"task:{task.get('task_id')}"
+        if key not in chosen:
+            chosen[key] = task
+            order.append(key)
+            continue
+        current = chosen[key]
+        candidate_score = (
+            status_priority.get(str(task.get("status")), -1),
+            str(task.get("updated_at") or task.get("created_at") or ""),
+        )
+        current_score = (
+            status_priority.get(str(current.get("status")), -1),
+            str(current.get("updated_at") or current.get("created_at") or ""),
+        )
+        if candidate_score > current_score:
+            chosen[key] = task
+    return [chosen[key] for key in order]
+
+
+def get_latest_completed_task_for_user_video(user_id: str, video_id: str) -> Optional[Dict[str, Any]]:
+    """Finds the reusable completed task for a user's already-processed video."""
+    try:
+        with _get_connection() as conn:
+            row = conn.execute(
+                """
+                SELECT * FROM tasks
+                WHERE user_id = ? AND video_id = ? AND status = 'completed'
+                ORDER BY updated_at DESC, created_at DESC
+                LIMIT 1
+                """,
+                (user_id, video_id),
+            ).fetchone()
+            return dict(row) if row else None
+    except sqlite3.Error as e:
+        logger.error(f"Error finding completed task for user {user_id}, video {video_id}: {e}")
+        raise
+
+
 def verify_task_ownership(task_id: str, user_id: str) -> bool:
     """
     Verifies if a specific task belongs to the given user.
@@ -670,7 +780,11 @@ def get_user_completed_lectures_count(user_id: str) -> int:
     try:
         with _get_connection() as conn:
             cursor = conn.execute(
-                "SELECT COUNT(*) FROM tasks WHERE user_id = ? AND status = 'completed'",
+                """
+                SELECT COUNT(DISTINCT COALESCE(NULLIF(video_id, ''), task_id))
+                FROM tasks
+                WHERE user_id = ? AND status = 'completed'
+                """,
                 (user_id,)
             )
             return int(cursor.fetchone()[0])
@@ -712,8 +826,13 @@ def get_user_study_tools_total_count(user_id: str) -> int:
             rows = cursor.fetchall()
 
         total_tools = 0
+        seen_video_ids = set()
         for r in rows:
             vid = r["video_id"]
+            unique_key = vid or f"task:{r['pdf_path']}"
+            if unique_key in seen_video_ids:
+                continue
+            seen_video_ids.add(unique_key)
             if not vid:
                 if r["pdf_path"] and os.path.exists(r["pdf_path"]):
                     total_tools += 1
@@ -754,16 +873,14 @@ def get_user_recent_completed_lectures(user_id: str, limit: int = 5) -> List[Dic
                 ORDER BY created_at DESC
                 LIMIT ?
                 """,
-                (user_id, limit)
+                (user_id, max(limit * 20, 200))
             )
-            tasks = [dict(row) for row in cursor.fetchall()]
+            tasks = deduplicate_lecture_tasks([dict(row) for row in cursor.fetchall()])[:limit]
 
         lectures = []
         for t in tasks:
             vid = t.get("video_id")
-            title = t.get("title")
-            if not title:
-                title = f"Lecture Study Guide ({vid})" if vid else "Lecture Study Guide"
+            title = resolve_task_title(t)
 
             pdf_exists = bool(t.get("pdf_path") and os.path.exists(t["pdf_path"]))
             lectures.append({

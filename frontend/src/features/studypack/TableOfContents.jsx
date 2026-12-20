@@ -109,13 +109,11 @@ export default function TableOfContents({ entries, activeId, onNavigate, variant
     <aside
       aria-label="Table of contents"
       style={{
-        position: 'sticky',
-        top: '4rem',
-        alignSelf: 'flex-start',
+        alignSelf: 'stretch',
         width: 220,
         flexShrink: 0,
-        maxHeight: 'calc(100vh - var(--topbar-height) - 2rem)',
         overflowY: 'auto',
+        overscrollBehavior: 'contain',
         paddingRight: '0.25rem',
       }}
       className="lai-no-scrollbar"

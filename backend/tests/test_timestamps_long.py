@@ -127,7 +127,7 @@ def test_timestamps_scale_with_duration(duration):
     secs = [t["sec"] for t in pack["timestamps"]]
     assert secs == sorted(secs)
     assert all(0 <= s < duration for s in secs)
-    assert secs[0] == 0  # always an intro anchor
+    assert secs[0] == 0  # grounded by the real zero-second transcript cue
 
 
 def test_short_vs_long_same_notes_produce_different_ranges():
@@ -156,8 +156,8 @@ def test_cue_beyond_duration_is_dropped():
 
 def test_unknown_duration_no_fabricated_timestamps():
     pack = parse_notes_to_study_pack(NOTES, "u", duration=0.0, transcript_text="")
-    assert len(pack["timestamps"]) == 1
-    assert pack["timestamps"][0]["time"] == "00:00"
+    assert pack["timestamps"] == []
+    assert all(item["start_seconds"] is None for item in pack["content_map"])
 
 
 def test_noise_that_looks_like_times_is_not_promoted():
@@ -169,5 +169,4 @@ We meet at 10:30 today, ratio 16:00, big-O 05:00.
 - Nothing time-coded here.
 """
     pack = parse_notes_to_study_pack(noisy, "n", duration=240.0, transcript_text="")
-    # No transcript cues + no topic/cue match => only the intro anchor.
-    assert [t["time"] for t in pack["timestamps"]] == ["00:00"]
+    assert pack["timestamps"] == []

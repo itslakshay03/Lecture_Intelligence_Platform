@@ -11,7 +11,7 @@ CRITICAL DIRECTIVES:
 6. TECHNICAL CLAIM STRENGTH: Preserve the exact nuance and level of claim made by the lecturer. Do NOT make statements stronger or more universal (e.g. if lecture says "helps reduce redundancy", do NOT rewrite as "eliminates redundancy").
 7. NO RAW TRANSCRIPT NOISE: Strip ALL spoken intros ("Welcome to Gate Smashers", "In this video we are going to discuss", "hello friends"), speech stumbles, and YouTube channel filler.
 8. COMPACT DIAGRAM FOOTPRINT (MAX 3-5 NODES): Generate a diagram ONLY if it represents a visual relationship explicitly taught in the lecture. Max 3-5 compact nodes with short 1-3 word labels. Otherwise set "diagram_information": null.
-9. TIMESTAMPS: Format timestamps ONLY at the start of a topic (e.g. "00:00").
+9. TIMESTAMPS: Preserve the real transcript segment boundary for each topic as numeric `start_seconds`. Never estimate or invent it; use null when unavailable.
 10. ZERO TOPIC DROPPING (COMPLETE COVERAGE): You MUST extract EVERY concept and technical subtopic taught by the lecturer. Do NOT drop, skip, or omit any topic explained in the transcript.
 
 Return JSON strictly matching this schema:
@@ -25,7 +25,7 @@ Return JSON strictly matching this schema:
   "topics": [
     {
       "title": "Actual Technical Topic Name",
-      "timestamp": "00:00",
+      "start_seconds": 0,
       "source_segments": ["00:00 - 02:15"],
       "definition": "Clean 1-2 sentence core definition if present, else null",
       "explanation": "Structured factual explanation of what the lecturer taught.",

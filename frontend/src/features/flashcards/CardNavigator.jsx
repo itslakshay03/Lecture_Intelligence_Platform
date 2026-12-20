@@ -7,9 +7,13 @@ import React from 'react';
 export default function CardNavigator({ total, currentIndex, marks, onJump }) {
   if (total < 2) return null;
 
+  const visibleCount = Math.min(total, 9);
+  const start = Math.max(0, Math.min(currentIndex - Math.floor(visibleCount / 2), total - visibleCount));
+  const visibleIndices = Array.from({ length: visibleCount }, (_, offset) => start + offset);
+
   return (
     <div className="fc-navigator" role="list" aria-label="Card navigator">
-      {Array.from({ length: total }).map((_, i) => {
+      {visibleIndices.map((i) => {
         const mark = marks[i];
         let cls = 'fc-nav-chip';
         let suffix = '';
@@ -31,7 +35,7 @@ export default function CardNavigator({ total, currentIndex, marks, onJump }) {
             aria-label={`Card ${i + 1}${suffix}`}
             onClick={() => onJump(i)}
           >
-            <span aria-hidden="true">{i + 1}</span>
+            <span aria-hidden="true" />
           </button>
         );
       })}

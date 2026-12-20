@@ -13,6 +13,9 @@ from services.task_repository import (
     create_user,
     count_study_tool_categories,
     get_user_dashboard_stats,
+    resolve_task_title,
+    get_task,
+    delete_task,
 )
 from services.auth_service import hash_password, create_access_token
 
@@ -353,6 +356,33 @@ def test_count_study_tool_categories_logic():
     assert count_study_tool_categories(full_pack) == 6
 
 
+def test_resolve_task_title_prefers_human_cached_title_over_legacy_id_title():
+    """Legacy placeholder titles must not expose the internal YouTube ID."""
+    video_id = f"title_{uuid.uuid4().hex[:8]}"
+    json_path = create_mock_study_pack(video_id)
+    with open(json_path, "r", encoding="utf-8") as handle:
+        pack = json.load(handle)
+    pack["title"] = "Database Normalization Fundamentals"
+    with open(json_path, "w", encoding="utf-8") as handle:
+        json.dump(pack, handle)
+
+    assert resolve_task_title({
+        "video_id": video_id,
+        "title": f"Lecture Study Guide ({video_id})",
+    }) == "Database Normalization Fundamentals"
+
+
+def test_resolve_task_title_uses_safe_fallback_when_only_id_title_exists():
+    """No raw identifier is shown when neither storage source has a real title."""
+    video_id = f"title_{uuid.uuid4().hex[:8]}"
+    create_mock_study_pack(video_id)
+
+    assert resolve_task_title({
+        "video_id": video_id,
+        "title": f"Lecture Study Guide ({video_id})",
+    }) == "Untitled Study Pack"
+
+
 # --------------------------------------------------------------------------
 # TEST 9: Recent lectures cap at 5 and order by created_at DESC
 # --------------------------------------------------------------------------
@@ -434,8 +464,8 @@ def test_sequential_user_auth_switching_stats():
 # PHASE 5 TESTS: Demo Account Hardening & Curated Data Integrity
 # --------------------------------------------------------------------------
 
-def test_demo_account_clean_seeded_stats():
-    """Demo user receives exact clean statistics for the 4 curated demo lectures."""
+def test_demo_account_contains_seeded_stats_without_pruning_user_work():
+    """Demo retains the four curated lectures plus any user-created work."""
     from services.auth_service import ensure_demo_user, DEMO_USER_ID, DEMO_USER_EMAIL, DEMO_USER_NAME
     ensure_demo_user()
 
@@ -446,12 +476,14 @@ def test_demo_account_clean_seeded_stats():
     assert res.status_code == 200
     data = res.json()
 
-    assert data["total_lectures"] == 4
-    assert data["total_study_tools"] == 24
-    assert data["last_activity"] == "2026-09-21T09:00:00Z"
-    assert len(data["recent_lectures"]) == 4
+    assert data["total_lectures"] >= 4
+    assert data["total_study_tools"] >= 24
+    assert data["last_activity"] is not None
+    assert 4 <= len(data["recent_lectures"]) <= 5
 
-    titles = [lec["title"] for lec in data["recent_lectures"]]
+    library_res = client.get("/lectures", headers=headers)
+    assert library_res.status_code == 200
+    titles = [lec["title"] for lec in library_res.json()["lectures"]]
     assert "Multi-Programmed vs. Multi-Tasking Operating Systems" in titles
     assert "OSI Model in Computer Networking" in titles
     assert "Three Schema Architecture in DBMS" in titles
@@ -459,17 +491,18 @@ def test_demo_account_clean_seeded_stats():
 
 
 def test_demo_account_idempotent_seeding():
-    """Running ensure_demo_user multiple times leaves lecture count exactly at 4."""
+    """Repeated seeding adds no duplicates and preserves user-created work."""
     from services.auth_service import ensure_demo_user, DEMO_USER_ID, DEMO_USER_EMAIL, DEMO_USER_NAME
+    ensure_demo_user()
+    token = create_access_token(DEMO_USER_ID, DEMO_USER_EMAIL, DEMO_USER_NAME)
+    headers = {"Authorization": f"Bearer {token}"}
+    count_before = client.get("/dashboard/stats", headers=headers).json()["total_lectures"]
     for _ in range(3):
         ensure_demo_user()
 
-    token = create_access_token(DEMO_USER_ID, DEMO_USER_EMAIL, DEMO_USER_NAME)
-    headers = {"Authorization": f"Bearer {token}"}
-
     res = client.get("/dashboard/stats", headers=headers)
     assert res.status_code == 200
-    assert res.json()["total_lectures"] == 4
+    assert res.json()["total_lectures"] == count_before
 
 
 def test_multi_user_and_demo_isolation():
@@ -494,7 +527,7 @@ def test_multi_user_and_demo_isolation():
 
     assert client.get("/dashboard/stats", headers=headers_a).json()["total_lectures"] == 3
     assert client.get("/dashboard/stats", headers=headers_b).json()["total_lectures"] == 2
-    assert client.get("/dashboard/stats", headers=headers_demo).json()["total_lectures"] == 4
+    assert client.get("/dashboard/stats", headers=headers_demo).json()["total_lectures"] >= 4
 
 
 def test_unowned_tasks_not_assigned_to_demo():
@@ -502,17 +535,40 @@ def test_unowned_tasks_not_assigned_to_demo():
     from services.auth_service import ensure_demo_user, DEMO_USER_ID, DEMO_USER_EMAIL, DEMO_USER_NAME
     ensure_demo_user()
 
+    token_demo = create_access_token(DEMO_USER_ID, DEMO_USER_EMAIL, DEMO_USER_NAME)
+    headers_demo = {"Authorization": f"Bearer {token_demo}"}
+    count_before = client.get("/dashboard/stats", headers=headers_demo).json()["total_lectures"]
+
     unowned_tid = str(uuid.uuid4())
     create_task(unowned_tid, status="completed", url="https://youtube.com/watch?v=unowned", user_id=None)
 
     # Re-run ensure_demo_user
     ensure_demo_user()
 
-    token_demo = create_access_token(DEMO_USER_ID, DEMO_USER_EMAIL, DEMO_USER_NAME)
-    headers_demo = {"Authorization": f"Bearer {token_demo}"}
     res = client.get("/dashboard/stats", headers=headers_demo)
     assert res.status_code == 200
-    assert res.json()["total_lectures"] == 4
+    assert res.json()["total_lectures"] == count_before
+
+
+def test_demo_seeding_preserves_user_created_lectures():
+    """Application startup must never prune real work from the demo account."""
+    from services.auth_service import ensure_demo_user, DEMO_USER_ID
+
+    ensure_demo_user()
+    task_id = str(uuid.uuid4())
+    create_task(
+        task_id,
+        status="completed",
+        url="https://youtube.com/watch?v=preserve001",
+        user_id=DEMO_USER_ID,
+        video_id="preserve001",
+        title="User-created lecture",
+    )
+    try:
+        ensure_demo_user()
+        assert get_task(task_id) is not None
+    finally:
+        delete_task(task_id)
 
 
 def test_demo_content_and_download_endpoints():

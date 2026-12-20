@@ -6,6 +6,7 @@ import http.cookiejar
 import requests
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
+from xml.etree import ElementTree
 from youtube_transcript_api import (
     YouTubeTranscriptApi,
     TranscriptsDisabled,
@@ -14,8 +15,11 @@ from youtube_transcript_api import (
 )
 
 from config import BASE_DIR
+from utils.timestamps import normalize_transcript_segments
 
 logger = logging.getLogger("transcript_service")
+
+_ENGLISH_LANGUAGE_CODES = ("en", "en-US", "en-GB")
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -50,6 +54,39 @@ def clean_transcript(text: str) -> str:
             cleaned.append(line)
             previous = line
     return ". ".join(cleaned)
+
+
+def _segments_to_timestamped_text(segments: list[dict], cue_interval: float = 15.0) -> str:
+    """Builds LLM text with frequent, source-grounded caption boundaries."""
+    parts = []
+    last_cue = None
+    for segment in segments:
+        start = segment["start_seconds"]
+        if last_cue is None or start - last_cue >= cue_interval:
+            parts.append(f"[{_format_timestamp(start)}]")
+            last_cue = start
+        parts.append(segment["text"])
+    return " ".join(parts)
+
+
+def _is_english_script(text: str) -> bool:
+    """Rejects caption payloads that are materially written in another script.
+
+    Language labels supplied by YouTube are not sufficient on their own: some
+    generated tracks are mislabeled or a caller may accidentally request Hindi
+    before English.  This guard prevents non-English caption text from entering
+    note generation and timestamp alignment.
+    """
+    letters = [char for char in str(text or "") if char.isalpha()]
+    if not letters:
+        return False
+    latin = sum(
+        ("A" <= char <= "Z")
+        or ("a" <= char <= "z")
+        or ("\u00c0" <= char <= "\u024f")
+        for char in letters
+    )
+    return latin / len(letters) >= 0.85
 
 
 def page_budget(duration_seconds: float) -> str:
@@ -154,12 +191,12 @@ def _get_cookies_path() -> Path | None:
 # Strategy 1: yt-dlp (best anti-detection, handles PoToken)
 # ---------------------------------------------------------------------------
 
-def _fetch_via_ytdlp(video_id: str) -> tuple[str, float] | None:
+def _fetch_via_ytdlp(video_id: str) -> tuple[str, float, dict, list] | None:
     """
     Uses yt-dlp to extract subtitle URLs, then downloads subtitles directly
     using the authenticated session. This avoids video format issues and the
     429 that occurs when yt-dlp tries to download subtitles through its own pipeline.
-    Returns (raw_text, duration_seconds) on success, or None on failure.
+    Returns (timestamped_text, duration_seconds, metadata, segments) on success.
     """
     try:
         import yt_dlp
@@ -215,6 +252,10 @@ def _fetch_via_ytdlp(video_id: str) -> tuple[str, float] | None:
             return None
 
         duration = float(info.get("duration", 0) or 0)
+        metadata = {
+            "channel": info.get("channel") or info.get("uploader") or "",
+            "source_title": info.get("title") or "",
+        }
         manual_subs = info.get("subtitles", {})
         auto_subs = info.get("automatic_captions", {})
 
@@ -223,16 +264,25 @@ def _fetch_via_ytdlp(video_id: str) -> tuple[str, float] | None:
             f"auto={list(auto_subs.keys())[:10]}"
         )
 
-        # Try manual subs first (higher quality), then auto-generated
-        pref_langs = ["en", "en-US", "en-GB", "hi"]
-        for src_label, src in [("manual", manual_subs), ("auto", auto_subs)]:
-            for lang in pref_langs:
-                if lang not in src:
-                    continue
-                entries = src[lang]
-                # Prefer json3, fall back to other formats
-                for fmt in ["json3", "srv3", "srv2", "srv1"]:
-                    for entry in entries:
+        # Prefer an English transcript even when the video also has a manual
+        # transcript in another language.  The generated study topics are
+        # normally English, so selecting (for example) manual Hindi before
+        # auto-translated English makes deterministic topic alignment fail.
+        caption_candidates = [
+            ("manual", "en", manual_subs),
+            ("manual", "en-US", manual_subs),
+            ("manual", "en-GB", manual_subs),
+            ("auto", "en", auto_subs),
+            ("auto", "en-US", auto_subs),
+            ("auto", "en-GB", auto_subs),
+        ]
+        for src_label, lang, src in caption_candidates:
+            if lang not in src:
+                continue
+            entries = src[lang]
+            # Prefer json3, fall back to other formats
+            for fmt in ["json3", "srv3", "srv2", "srv1"]:
+                for entry in entries:
                         if entry.get("ext") != fmt:
                             continue
                         sub_url = entry.get("url")
@@ -246,16 +296,22 @@ def _fetch_via_ytdlp(video_id: str) -> tuple[str, float] | None:
                             r = session.get(sub_url, timeout=20)
                             if r.status_code == 200:
                                 if fmt == "json3":
-                                    text = _parse_json3_data(r.json())
+                                    segments = _parse_json3_segments(r.json(), duration)
                                 else:
                                     # srv formats are XML — parse text tags
-                                    text = _parse_srv_xml(r.text)
-                                if text:
+                                    segments = _parse_srv_segments(r.text, duration)
+                                text = _segments_to_timestamped_text(segments)
+                                if text and segments and _is_english_script(text):
                                     logger.info(
                                         f"yt-dlp: Successfully fetched subtitle "
                                         f"({len(text)} chars)"
                                     )
-                                    return text, duration
+                                    metadata["transcript_language"] = "en"
+                                    return text, duration, metadata, segments
+                                if text and segments:
+                                    logger.warning(
+                                        "yt-dlp: Rejected non-English text from an English-labeled track."
+                                    )
                             elif r.status_code == 429:
                                 logger.warning(
                                     f"yt-dlp: Subtitle download rate-limited (HTTP 429). Skipping further attempts."
@@ -315,6 +371,53 @@ def _parse_srv_xml(xml_text: str) -> str:
     return " ".join(text.split())
 
 
+def _parse_json3_segments(data: dict, duration: float = 0.0) -> list[dict]:
+    """Preserves every usable JSON3 caption event and its provider timing."""
+    raw_segments = []
+    for event in data.get("events", []):
+        text = "".join(
+            segment.get("utf8", "")
+            for segment in event.get("segs", [])
+            if segment.get("utf8")
+        ).strip()
+        if not text or text == "\n":
+            continue
+        raw_segments.append({
+            "start_seconds": float(event.get("tStartMs", 0) or 0) / 1000.0,
+            "duration_seconds": float(event.get("dDurationMs", 0) or 0) / 1000.0,
+            "text": text,
+        })
+    return normalize_transcript_segments(raw_segments, duration or None)
+
+
+def _parse_srv_segments(xml_text: str, duration: float = 0.0) -> list[dict]:
+    """Preserves timing from YouTube SRV1/SRV2/SRV3 caption XML."""
+    try:
+        root = ElementTree.fromstring(xml_text)
+    except ElementTree.ParseError:
+        return []
+
+    raw_segments = []
+    for node in root.iter():
+        if node.tag not in ("text", "p"):
+            continue
+        text = "".join(node.itertext()).strip()
+        if not text:
+            continue
+        if node.tag == "p":
+            start = float(node.attrib.get("t", 0) or 0) / 1000.0
+            item_duration = float(node.attrib.get("d", 0) or 0) / 1000.0
+        else:
+            start = float(node.attrib.get("start", 0) or 0)
+            item_duration = float(node.attrib.get("dur", 0) or 0)
+        raw_segments.append({
+            "start_seconds": start,
+            "duration_seconds": item_duration,
+            "text": text,
+        })
+    return normalize_transcript_segments(raw_segments, duration or None)
+
+
 # ---------------------------------------------------------------------------
 # Strategy 2: youtube-transcript-api with cookies + proper headers
 # ---------------------------------------------------------------------------
@@ -351,33 +454,91 @@ def _build_api() -> YouTubeTranscriptApi:
     return YouTubeTranscriptApi()
 
 
-def _fetch_via_transcript_api(video_id: str) -> tuple[str, float] | None:
+def _fetch_via_transcript_api(video_id: str) -> tuple[str, float, list] | None:
     """
     Fetches transcript using youtube-transcript-api with cookie auth.
-    Returns (raw_text, duration_seconds) on success, or None on failure.
+    Returns (timestamped_text, duration_seconds, segments) on success.
     """
     try:
         api = _build_api()
-        transcript = api.fetch(
-            video_id,
-            languages=["en-GB", "en-US", "hi", "en"]
+        transcript_list = api.list(video_id)
+        tracks = list(transcript_list)
+
+        # Never request Hindi as a fallback for an English Study Pack. Prefer a
+        # genuine English track; otherwise ask YouTube to translate a source
+        # caption track to English before any notes or timestamps are created.
+        translated = False
+        needs_ai_translation = False
+        try:
+            transcript_track = transcript_list.find_transcript(_ENGLISH_LANGUAGE_CODES)
+        except NoTranscriptFound:
+            transcript_track = next(
+                (track for track in tracks if getattr(track, "is_translatable", False)),
+                None,
+            )
+            if transcript_track is None:
+                transcript_track = next(iter(tracks), None)
+                if transcript_track is None:
+                    raise ValueError("This video has no caption track available for English translation.")
+                needs_ai_translation = True
+            else:
+                transcript_track = transcript_track.translate("en")
+                translated = True
+
+        transcript = transcript_track.fetch()
+        preview_text = " ".join(str(getattr(item, "text", "")) for item in transcript[:80])
+        if not _is_english_script(preview_text):
+            # A mislabeled English track must not leak non-English script into
+            # the Study Pack. Try an explicitly translated source track once.
+            source_track = next(
+                (
+                    track for track in tracks
+                    if getattr(track, "language_code", "") not in _ENGLISH_LANGUAGE_CODES
+                    and getattr(track, "is_translatable", False)
+                ),
+                None,
+            )
+            if source_track is None:
+                needs_ai_translation = True
+            else:
+                transcript = source_track.translate("en").fetch()
+                translated = True
+                preview_text = " ".join(str(getattr(item, "text", "")) for item in transcript[:80])
+                if not _is_english_script(preview_text):
+                    needs_ai_translation = True
+
+        logger.info(
+            "youtube-transcript-api: Selected English transcript (%s).",
+            "translated" if translated else "native/generated",
         )
-        lines = []
-        last_timestamp_sec = -120.0
+        raw_segments = []
         duration = 0.0
         for item in transcript:
             start_sec = getattr(item, "start", 0.0)
-            duration = max(duration, start_sec + getattr(item, "duration", 0.0))
+            item_duration = getattr(item, "duration", 0.0)
+            duration = max(duration, start_sec + item_duration)
             text_str = item.text.strip()
             if text_str:
-                if start_sec - last_timestamp_sec >= 60.0:
-                    lines.append(f"\n[{_format_timestamp(start_sec)}]")
-                    last_timestamp_sec = start_sec
-                lines.append(text_str)
-        
-        full_text = " ".join(lines)
+                raw_segments.append({
+                    "start_seconds": start_sec,
+                    "duration_seconds": item_duration,
+                    "text": text_str,
+                })
+
+        if needs_ai_translation:
+            from services.ai import translate_transcript_segments_to_english
+            logger.info(
+                "youtube-transcript-api: Translating source captions to English while preserving timestamps."
+            )
+            raw_segments = translate_transcript_segments_to_english(raw_segments)
+            translated = True
+
+        segments = normalize_transcript_segments(raw_segments, duration or None)
+        full_text = _segments_to_timestamped_text(segments)
+        if not _is_english_script(full_text):
+            raise ValueError("English-only transcript validation failed after translation.")
         logger.info("youtube-transcript-api: Fetch succeeded with timestamps.")
-        return full_text, float(duration)
+        return full_text, float(duration), segments
 
     except TranscriptsDisabled as td:
         raise ValueError(f"Transcripts are disabled for this video: {td}") from td
@@ -387,13 +548,44 @@ def _fetch_via_transcript_api(video_id: str) -> tuple[str, float] | None:
         raise ValueError(f"The video is unavailable or restricted: {vu}") from vu
     except Exception as e:
         err = str(e).lower()
+        # Match actual transport/rate-limit signals.  The former bare "ip"
+        # check also matched the word "transcript", misreporting ordinary
+        # validation/translation failures as IP blocks.
         is_ip_block = any(kw in err for kw in [
-            "ipblocked", "requestblocked", "blocking", "cloud", "blocked", "ip"
+            "ipblocked",
+            "requestblocked",
+            "too many requests",
+            "http 429",
+            "status code: 429",
+            "access denied",
+            "winerror 10013",
         ])
         if is_ip_block:
             logger.warning(f"youtube-transcript-api: IP block detected: {e}")
             return None  # Signal to try next strategy
         raise ValueError(f"An error occurred while fetching the YouTube transcript:\n{e}") from e
+
+
+def get_video_metadata(video_id: str) -> dict:
+    """Fetches lightweight public YouTube metadata for legacy cached packs."""
+    try:
+        response = requests.get(
+            "https://www.youtube.com/oembed",
+            params={
+                "url": f"https://www.youtube.com/watch?v={video_id}",
+                "format": "json",
+            },
+            timeout=5,
+        )
+        response.raise_for_status()
+        data = response.json()
+        return {
+            "channel": data.get("author_name") or "",
+            "source_title": data.get("title") or "",
+        }
+    except Exception as exc:
+        logger.warning(f"Could not fetch public video metadata for {video_id}: {exc}")
+        return {}
 
 
 # ---------------------------------------------------------------------------
@@ -409,7 +601,8 @@ def get_transcript(url: str):
     2. youtube-transcript-api with cookie auth + browser headers
 
     Returns:
-        tuple[str, str, str]: transcript_text, target_pages, video_id
+        tuple[str, str, str, float, dict, list]: timestamp-aware transcript,
+        page budget, video ID, duration, source metadata, and timed segments.
     """
     video_id = extract_video_id(url)
 
@@ -419,21 +612,21 @@ def get_transcript(url: str):
     logger.info("Trying strategy 1: yt-dlp")
     result = _fetch_via_ytdlp(video_id)
     if result:
-        raw_text, duration = result
+        raw_text, duration, metadata, segments = result
         transcript_text = clean_transcript(raw_text)
         target_pages = page_budget(duration)
         logger.info(f"Strategy 1 (yt-dlp) succeeded. Duration: {duration:.0f}s")
-        return transcript_text, target_pages, video_id, float(duration)
+        return transcript_text, target_pages, video_id, float(duration), metadata, segments
 
     # --- Strategy 2: youtube-transcript-api ---
     logger.info("Strategy 1 failed. Trying strategy 2: youtube-transcript-api")
     result = _fetch_via_transcript_api(video_id)
     if result:
-        raw_text, duration = result
+        raw_text, duration, segments = result
         transcript_text = clean_transcript(raw_text)
         target_pages = page_budget(duration)
         logger.info(f"Strategy 2 (transcript-api) succeeded. Duration: {duration:.0f}s")
-        return transcript_text, target_pages, video_id, float(duration)
+        return transcript_text, target_pages, video_id, float(duration), get_video_metadata(video_id), segments
 
     # --- All strategies failed ---
     raise ValueError(

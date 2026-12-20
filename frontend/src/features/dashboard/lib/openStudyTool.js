@@ -1,17 +1,16 @@
 import { readRecentLectures } from './recentLectures';
 
 /**
- * Opens a study-tool tab (Notes/Topics/Quiz/Flashcards/Revision/Interview)
- * from anywhere in the app. Opens the most recently processed lecture's
- * real Study Pack at the requested tab via Library's existing fetchTaskContent.
+ * Opens the most recently processed lecture's real Study Pack at the
+ * requested tab (Overview by default) via Library's existing content flow.
  */
-export function openStudyTool(navigate, tab, lecturesList = null) {
+export function openStudyTool(navigate, tab = 'overview', lecturesList = null) {
   const list = Array.isArray(lecturesList) && lecturesList.length > 0 ? lecturesList : readRecentLectures();
   if (!list || list.length === 0) {
-    navigate('/library');
+    navigate('/study-tools');
     return;
   }
   const first = list[0];
   const taskId = first.taskId || first.task_id;
-  navigate('/library', { state: { openTaskId: taskId, tab } });
+  navigate('/study-tools', { state: { openTaskId: taskId, tab } });
 }

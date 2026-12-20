@@ -2,6 +2,7 @@ import React from 'react';
 import { ScrollText, Play, Info } from 'lucide-react';
 import { Card, CardHeader, CardTitle, CardBody } from './ui/Card';
 import Badge from './ui/Badge';
+import { normalizeTimestampRecords } from '@/lib/timestamps';
 
 /**
  * Timestamp navigator. Uses the real grounded `timestamps` from the study pack
@@ -9,9 +10,7 @@ import Badge from './ui/Badge';
  * this phase and would need a backend transcript field that isn't returned.
  */
 export default function TranscriptView({ videoId, timestamps = [], duration = 0, onSeekVideo }) {
-  const clean = (Array.isArray(timestamps) ? timestamps : [])
-    .filter((t) => t && typeof t.sec === 'number' && t.sec >= 0 && (!duration || t.sec < duration))
-    .sort((a, b) => a.sec - b.sec);
+  const clean = normalizeTimestampRecords(timestamps, duration);
 
   return (
     <div style={{ padding: 'clamp(1.25rem, 3vw, 2rem)', maxWidth: 900, margin: '0 auto' }}>

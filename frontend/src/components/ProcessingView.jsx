@@ -1,179 +1,218 @@
-import React from 'react';
-import { Loader2, CheckCircle2, Clock, Sparkles, AlertTriangle, ArrowLeft } from 'lucide-react';
+import React, { useEffect } from 'react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  BarChart3,
+  BookOpenCheck,
+  Bot,
+  BrainCircuit,
+  Check,
+  CheckCircle2,
+  Circle,
+  FileText,
+  Lightbulb,
+  Loader2,
+  Play,
+  ShieldCheck,
+  Sparkles,
+  Target,
+} from 'lucide-react';
+
+const STAGES = [
+  {
+    title: 'Lecture Detected & URL Validated',
+    detail: 'Fetching video details and metadata…',
+  },
+  {
+    title: 'Extracting Video Transcript',
+    detail: 'Converting speech to text with timestamps…',
+  },
+  {
+    title: 'Generating Study Notes with AI',
+    detail: 'Creating clear, structured and grounded notes…',
+  },
+  {
+    title: 'Analyzing Content & Topic Segmentation',
+    detail: 'Identifying key concepts and organizing topics…',
+  },
+  {
+    title: 'Formulating Interactive Quiz & Flashcards',
+    detail: 'Creating practice questions and recall cards…',
+  },
+  {
+    title: 'Scheduling Spaced Revision Plan',
+    detail: 'Building a personalized revision schedule…',
+  },
+  {
+    title: 'Compiling Printable PDF Study Guide',
+    detail: 'Preparing your final study materials…',
+  },
+];
+
+function getProgressState(taskStatus, message) {
+  const status = taskStatus?.status;
+  const normalized = message.toLowerCase();
+
+  if (status === 'completed') {
+    return { activeStage: 7, progress: 100, eta: 'Ready' };
+  }
+  if (normalized.includes('step 3/3') || normalized.includes('rendering') || normalized.includes('pdf')) {
+    return { activeStage: 7, progress: 91, eta: 'Less than a minute left' };
+  }
+  if (normalized.includes('step 2/3') || normalized.includes('generating') || normalized.includes('ai')) {
+    return { activeStage: 3, progress: 57, eta: 'About 1–2 minutes left' };
+  }
+  if (normalized.includes('step 1/3') || normalized.includes('transcript')) {
+    return { activeStage: 2, progress: 28, eta: 'About 2–3 minutes left' };
+  }
+  return { activeStage: 1, progress: 8, eta: 'Starting now' };
+}
+
+function ProcessingIllustration() {
+  return (
+    <div className="processing-illustration" aria-hidden="true">
+      <span className="processing-orbit processing-orbit-one" />
+      <span className="processing-orbit processing-orbit-two" />
+      <span className="processing-float-icon processing-float-video"><Play size={20} fill="currentColor" /></span>
+      <span className="processing-float-icon processing-float-file"><FileText size={22} /></span>
+      <span className="processing-float-icon processing-float-brain"><BrainCircuit size={24} /></span>
+      <span className="processing-float-icon processing-float-chart"><BarChart3 size={23} /></span>
+      <span className="processing-spark processing-spark-one">✦</span>
+      <span className="processing-spark processing-spark-two">✦</span>
+      <div className="processing-bot-glow" />
+      <div className="processing-bot">
+        <Bot size={76} strokeWidth={1.75} />
+        <BookOpenCheck className="processing-bot-book" size={39} strokeWidth={1.7} />
+      </div>
+    </div>
+  );
+}
 
 export default function ProcessingView({ taskStatus, onCancel }) {
-  const statusMessage = taskStatus?.message || "Initializing task processing...";
+  const statusMessage = taskStatus?.message || 'Initializing lecture analysis…';
   const isFailed = taskStatus?.status === 'failed';
+  const isComplete = taskStatus?.status === 'completed';
+  const { activeStage, progress, eta } = getProgressState(taskStatus, statusMessage);
+  const currentStage = STAGES[activeStage - 1];
 
-  const stages = [
-    { title: "Lecture Detected & URL Validated", stepMatch: 1 },
-    { title: "Extracting Video Transcript (Strategy 1 & 2)", stepMatch: 1 },
-    { title: "Analyzing Technical Content & Topic Segmentation", stepMatch: 2 },
-    { title: "Generating Grounded Study Notes (Gemini AI Engine)", stepMatch: 2 },
-    { title: "Formulating Interactive Quiz & Flashcards", stepMatch: 2 },
-    { title: "Scheduling Spaced Repetition Revision Plan", stepMatch: 2 },
-    { title: "Compiling Printable PDF Study Guide", stepMatch: 3 }
-  ];
+  useEffect(() => {
+    document.documentElement.classList.add('lai-processing-active');
+    document.body.classList.add('lai-processing-active');
+    return () => {
+      document.documentElement.classList.remove('lai-processing-active');
+      document.body.classList.remove('lai-processing-active');
+    };
+  }, []);
 
-  // Determine stage progress
-  let activeStep = 1;
-  if (statusMessage.includes("Step 2/3") || statusMessage.includes("AI")) {
-    activeStep = 4;
-  } else if (statusMessage.includes("Step 3/3") || statusMessage.includes("Rendering")) {
-    activeStep = 6;
-  } else if (taskStatus?.status === 'completed') {
-    activeStep = 7;
+  if (isFailed) {
+    return (
+      <div className="processing-viewport">
+        <section className="processing-error" role="alert">
+          <span className="processing-error-icon"><AlertTriangle size={38} /></span>
+          <h1>Processing Interrupted</h1>
+          <p>{taskStatus?.error || 'The background task encountered an issue while generating your study pack.'}</p>
+          <button type="button" onClick={onCancel}>
+            <ArrowLeft size={18} /> Try Another Video
+          </button>
+        </section>
+      </div>
+    );
   }
 
-  const progressPercent = Math.min(100, Math.max(15, (activeStep / 7) * 100));
-
   return (
-    <div style={{ maxWidth: '680px', margin: '3rem auto', padding: '0 1.5rem' }}>
-      <div style={{
-        backgroundColor: 'var(--bg-card)',
-        borderRadius: '1rem',
-        border: '1px solid var(--border-color)',
-        padding: '2.5rem',
-        boxShadow: 'var(--shadow-lg)'
-      }}>
-        {isFailed ? (
-          <div style={{ textAlign: 'center' }}>
-            <div style={{
-              display: 'inline-flex',
-              padding: '1rem',
-              borderRadius: '9999px',
-              backgroundColor: 'var(--danger-light)',
-              color: 'var(--danger)',
-              marginBottom: '1rem'
-            }}>
-              <AlertTriangle size={36} />
-            </div>
-            <h2 style={{ fontSize: '1.5rem', fontWeight: '800', marginBottom: '0.5rem', color: 'var(--danger)' }}>
-              Processing Interrupted
-            </h2>
-            <p style={{ color: 'var(--text-muted)', marginBottom: '1.5rem', fontSize: '0.95rem' }}>
-              {taskStatus?.error || "The background task encountered an issue while generating study notes."}
+    <div className="processing-viewport">
+      <section className={`processing-shell${isComplete ? ' is-complete' : ''}`} aria-live="polite">
+        <header className="processing-hero">
+          <div className="processing-hero-copy">
+            <span className="processing-step-pill">
+              <Sparkles size={15} /> Step {activeStage} of {STAGES.length}
+            </span>
+            <h1>
+              {isComplete ? 'Your Study Pack is ' : 'Generating Your '}
+              <span>{isComplete ? 'Ready!' : 'Study Pack'}</span>
+            </h1>
+            <p>
+              {isComplete
+                ? 'Your lecture has been successfully processed.'
+                : 'LectraAI is converting the video lecture into a grounded, exam-ready study guide.'}
             </p>
-            <button
-              onClick={onCancel}
-              style={{
-                backgroundColor: 'var(--accent-primary)',
-                color: '#ffffff',
-                border: 'none',
-                padding: '0.75rem 1.5rem',
-                borderRadius: '0.5rem',
-                fontWeight: '700',
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.5rem'
-              }}
-            >
-              <ArrowLeft size={18} />
-              Try Another Video
-            </button>
           </div>
-        ) : (
-          <div>
-            <div style={{ textAlign: 'center', marginBottom: '2rem' }}>
-              <div style={{
-                display: 'inline-flex',
-                padding: '0.875rem',
-                borderRadius: '9999px',
-                backgroundColor: 'var(--accent-light)',
-                color: 'var(--accent-primary)',
-                marginBottom: '1rem'
-              }}>
-                <Sparkles size={32} className="animate-pulse" />
-              </div>
-              <h2 style={{ fontSize: '1.6rem', fontWeight: '800', marginBottom: '0.5rem' }}>
-                Building Your Study Pack
-              </h2>
-              <p style={{ color: 'var(--text-muted)', fontSize: '0.95rem' }}>
-                LectraAI is converting the video lecture into a grounded study guide.
-              </p>
-            </div>
+          {isComplete ? (
+            <div className="processing-complete-mark"><Check size={50} strokeWidth={2.4} /></div>
+          ) : (
+            <ProcessingIllustration />
+          )}
+        </header>
 
-            {/* Progress Bar */}
-            <div style={{ marginBottom: '2rem' }}>
-              <div style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                fontSize: '0.85rem',
-                fontWeight: '700',
-                color: 'var(--text-muted)',
-                marginBottom: '0.5rem'
-              }}>
-                <span>Processing Progress</span>
-                <span>{Math.round(progressPercent)}%</span>
-              </div>
-              <div style={{
-                width: '100%',
-                height: '8px',
-                backgroundColor: 'var(--border-color)',
-                borderRadius: '9999px',
-                overflow: 'hidden'
-              }}>
-                <div style={{
-                  height: '100%',
-                  width: `${progressPercent}%`,
-                  backgroundColor: 'var(--accent-primary)',
-                  borderRadius: '9999px',
-                  transition: 'width 0.5s ease-in-out'
-                }} />
-              </div>
-            </div>
+        <div className="processing-panel">
+          <div className="processing-progress-head">
+            <span>Processing Progress</span>
+            <strong>{progress}%</strong>
+          </div>
+          <div
+            className="processing-progress-track"
+            role="progressbar"
+            aria-label="Study pack processing progress"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            aria-valuenow={progress}
+          >
+            <span style={{ width: `${progress}%` }} />
+          </div>
 
-            {/* Current Status Message Banner */}
-            <div style={{
-              backgroundColor: 'var(--accent-light)',
-              border: '1px solid var(--accent-primary)',
-              borderRadius: '0.5rem',
-              padding: '0.875rem 1rem',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.75rem',
-              marginBottom: '2rem'
-            }}>
-              <Loader2 size={20} className="animate-spin" style={{ color: 'var(--accent-primary)', flexShrink: 0 }} />
-              <span style={{ fontSize: '0.9rem', fontWeight: '600', color: 'var(--accent-primary)' }}>
-                {statusMessage}
-              </span>
-            </div>
+          <div className="processing-live-status">
+            {isComplete
+              ? <CheckCircle2 size={21} />
+              : <Loader2 size={21} className="animate-spin" />}
+            <strong>{isComplete ? 'Study pack generated successfully' : statusMessage}</strong>
+            <span>{eta}</span>
+          </div>
 
-            {/* Stage Checklist */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.875rem' }}>
-              {stages.map((stage, idx) => {
-                const isDone = idx < activeStep;
-                const isCurrent = idx === activeStep - 1;
+          <div className="processing-body">
+            <ol className="processing-timeline" aria-label="Study pack generation stages">
+              {STAGES.map((stage, index) => {
+                const number = index + 1;
+                const done = isComplete || number < activeStage;
+                const current = !isComplete && number === activeStage;
                 return (
-                  <div key={idx} style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '0.75rem',
-                    opacity: isDone || isCurrent ? 1 : 0.4
-                  }}>
-                    {isDone ? (
-                      <CheckCircle2 size={20} style={{ color: 'var(--success)', flexShrink: 0 }} />
-                    ) : isCurrent ? (
-                      <Loader2 size={20} className="animate-spin" style={{ color: 'var(--accent-primary)', flexShrink: 0 }} />
-                    ) : (
-                      <Clock size={20} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
-                    )}
-                    <span style={{
-                      fontSize: '0.9rem',
-                      fontWeight: isCurrent ? '700' : '500',
-                      color: isCurrent ? 'var(--accent-primary)' : 'var(--text-main)'
-                    }}>
-                      {stage.title}
+                  <li
+                    key={stage.title}
+                    className={`${done ? 'is-done' : ''}${current ? ' is-current' : ''}`}
+                  >
+                    <span className="processing-stage-node">
+                      {done ? <Check size={16} strokeWidth={3} /> : current ? <Loader2 size={17} className="animate-spin" /> : <Circle size={10} fill="currentColor" />}
                     </span>
-                  </div>
+                    <span className="processing-stage-number">{number}</span>
+                    <span className="processing-stage-copy">
+                      <strong>{stage.title}</strong>
+                      <small>{stage.detail}</small>
+                    </span>
+                  </li>
                 );
               })}
-            </div>
+            </ol>
+
+            <aside className="processing-insight">
+              <div className="processing-now">
+                <div className="processing-aside-title"><Sparkles size={18} /><strong>What’s happening now?</strong></div>
+                <h2>{currentStage.title}</h2>
+                <p>{currentStage.detail} LectraAI keeps each result connected to the original lecture for better accuracy.</p>
+              </div>
+
+              <div className="processing-benefits">
+                <div><FileText size={23} /><span><strong>Structured, accurate notes</strong><small>Based on the actual lecture content</small></span></div>
+                <div><Target size={23} /><span><strong>Topic-wise organization</strong><small>Key concepts automatically identified</small></span></div>
+                <div><ShieldCheck size={23} /><span><strong>Complete practice materials</strong><small>Quiz, flashcards and revision plan</small></span></div>
+              </div>
+
+              <div className="processing-reminder">
+                <Lightbulb size={23} />
+                <span><strong>Keep this page open</strong><small>You’ll be redirected automatically when your study pack is ready.</small></span>
+              </div>
+            </aside>
           </div>
-        )}
-      </div>
+        </div>
+      </section>
     </div>
   );
 }

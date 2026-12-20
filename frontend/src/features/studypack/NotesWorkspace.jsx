@@ -1,25 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FileText, Minus, Plus, Copy, Check, Clock } from 'lucide-react';
+import { FileText, Clock } from 'lucide-react';
 import EmptyState from '@/components/ui/EmptyState';
-import { useToast } from '@/components/ui/Toast';
 import useMediaQuery from '@/hooks/useMediaQuery';
 import MarkdownBody from './MarkdownBody';
 import NotesErrorBoundary from './NotesErrorBoundary';
 import TableOfContents from './TableOfContents';
 import ImportantTopics from './ImportantTopics';
 import KeyMoments from './KeyMoments';
-import NotesSearch from './NotesSearch';
 import DownloadPdfButton from './DownloadPdfButton';
 import { parseNotes, tocFromParsed } from './lib/notes';
-import {
-  NOTES_FONT_SIZE_MIN as FS_MIN,
-  NOTES_FONT_SIZE_MAX as FS_MAX,
-  readNotesFontSize,
-  writeNotesFontSize,
-} from './lib/fontSizePref';
 
-export default function NotesWorkspace({ studyPack, taskId, onSeek }) {
-  const toast = useToast();
+export default function NotesWorkspace({ studyPack, taskId, onSeek, fontSize = 15 }) {
   const contentRef = useRef(null);
   const isNarrow = useMediaQuery('(max-width: 1024px)');
 
@@ -29,33 +20,15 @@ export default function NotesWorkspace({ studyPack, taskId, onSeek }) {
   const sectionSlugs = useMemo(() => new Set(parsed.sections.map((s) => s.slug)), [parsed]);
 
   const [activeId, setActiveId] = useState(toc[0]?.id || null);
-  const [fontSize, setFontSize] = useState(readNotesFontSize);
-  const [copied, setCopied] = useState(false);
-  const [progress, setProgress] = useState(0);
-
   const readingMinutes = useMemo(() => {
     const words = (markdown.match(/\S+/g) || []).length;
     return Math.max(1, Math.round(words / 200));
   }, [markdown]);
 
+  // Section scroll-spy against the Notes-only scroll container.
   useEffect(() => {
-    writeNotesFontSize(fontSize);
-  }, [fontSize]);
-
-  // Reading progress + scroll-spy against the workspace's scroll container.
-  useEffect(() => {
-    const content = contentRef.current;
-    if (!content) return undefined;
-    const scroller = content.closest('main') || null;
-
-    const onScroll = () => {
-      const el = scroller || document.scrollingElement;
-      if (!el) return;
-      const max = el.scrollHeight - el.clientHeight;
-      setProgress(max > 0 ? Math.min(100, Math.max(0, (el.scrollTop / max) * 100)) : 0);
-    };
-    (scroller || window).addEventListener('scroll', onScroll, { passive: true });
-    onScroll();
+    const scroller = contentRef.current;
+    if (!scroller) return undefined;
 
     const ids = toc.map((t) => t.id);
     const observer = new IntersectionObserver(
@@ -65,7 +38,7 @@ export default function NotesWorkspace({ studyPack, taskId, onSeek }) {
           .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
         if (visible[0]) setActiveId(visible[0].target.id);
       },
-      { root: scroller, rootMargin: '-72px 0px -70% 0px', threshold: 0 },
+      { root: scroller, rootMargin: '-16px 0px -70% 0px', threshold: 0 },
     );
     ids.forEach((id) => {
       const node = document.getElementById(id);
@@ -73,28 +46,22 @@ export default function NotesWorkspace({ studyPack, taskId, onSeek }) {
     });
 
     return () => {
-      (scroller || window).removeEventListener('scroll', onScroll);
       observer.disconnect();
     };
   }, [toc]);
 
   const handleNavigate = useCallback((id) => {
     const node = document.getElementById(id);
-    if (node) {
-      node.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      setActiveId(id);
-    }
-  }, []);
+    const scroller = contentRef.current;
+    if (!node || !scroller) return;
 
-  const handleCopy = useCallback(async () => {
-    try {
-      await navigator.clipboard.writeText(markdown);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
-    } catch {
-      toast.error('Copy failed', 'Your browser blocked clipboard access.');
-    }
-  }, [markdown, toast]);
+    const top = scroller.scrollTop
+      + node.getBoundingClientRect().top
+      - scroller.getBoundingClientRect().top
+      - 16;
+    scroller.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+    setActiveId(id);
+  }, []);
 
   if (!markdown.trim()) {
     return (
@@ -113,30 +80,6 @@ export default function NotesWorkspace({ studyPack, taskId, onSeek }) {
 
   return (
     <div className="sp-root">
-      {/* Sticky toolbar */}
-      <div className="sp-toolbar">
-        <NotesSearch targetRef={contentRef} />
-        <div className="sp-toolbar-actions">
-          <div className="sp-fontctl" role="group" aria-label="Text size">
-            <button type="button" onClick={() => setFontSize((s) => Math.max(FS_MIN, s - 1))} aria-label="Smaller text" disabled={fontSize <= FS_MIN}>
-              <Minus size={14} />
-            </button>
-            <span>{fontSize}px</span>
-            <button type="button" onClick={() => setFontSize((s) => Math.min(FS_MAX, s + 1))} aria-label="Larger text" disabled={fontSize >= FS_MAX}>
-              <Plus size={14} />
-            </button>
-          </div>
-          <button type="button" className="sp-tool-btn" onClick={handleCopy}>
-            {copied ? <Check size={14} style={{ color: 'var(--success)' }} /> : <Copy size={14} />}
-            <span>{copied ? 'Copied' : 'Copy'}</span>
-          </button>
-          <DownloadPdfButton taskId={taskId} />
-        </div>
-        <div className="sp-progress" aria-hidden="true">
-          <div style={{ width: `${progress}%` }} />
-        </div>
-      </div>
-
       <div className="sp-body">
         {!isNarrow && <TableOfContents entries={toc} activeId={activeId} onNavigate={handleNavigate} variant="sidebar" />}
 

@@ -96,7 +96,7 @@ export default function RecentLectures({ recentLectures = [], isLoading = false,
             <RowThumb videoId={vid} />
 
             <div className="dash-recent-info">
-              <span className="dash-recent-title lai-line-clamp-1">{item.title || 'Lecture study guide'}</span>
+              <span className="dash-recent-title lai-line-clamp-2">{item.title || 'Untitled Study Pack'}</span>
               <span className="dash-recent-meta">
                 <Badge variant="success" size="sm">Completed</Badge>
                 <span className="dash-recent-when">
@@ -106,7 +106,7 @@ export default function RecentLectures({ recentLectures = [], isLoading = false,
             </div>
 
             <Button variant="outline" size="sm" icon={ArrowRight} iconPosition="right" onClick={() => onOpen(item)}>
-              Open
+              Open Study Pack
             </Button>
           </div>
         );

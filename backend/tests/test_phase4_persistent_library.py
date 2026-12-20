@@ -2,6 +2,7 @@ import uuid
 import pytest
 from fastapi.testclient import TestClient
 
+import main
 from main import app
 from services.task_repository import (
     initialize_database,
@@ -52,8 +53,9 @@ def test_empty_lectures_list_for_new_user():
     assert data["count"] == 0
 
 
-def test_server_backed_lecture_retrieval_and_fields():
+def test_server_backed_lecture_retrieval_and_fields(monkeypatch, tmp_path):
     """User tasks are returned with proper metadata and fields."""
+    monkeypatch.setattr(main, "OUTPUT_DIR", tmp_path)
     user, _, headers = create_test_user(name="Lecture Student")
     tid = str(uuid.uuid4())
     create_task(
@@ -64,6 +66,7 @@ def test_server_backed_lecture_retrieval_and_fields():
         user_id=user["id"]
     )
     update_task(tid, status="completed", video_id="vid123", pdf_path="dummy.pdf")
+    (tmp_path / "vid123.json").write_text("{}", encoding="utf-8")
 
     res = client.get("/lectures", headers=headers)
     assert res.status_code == 200
@@ -79,28 +82,48 @@ def test_server_backed_lecture_retrieval_and_fields():
     assert "created_at" in lec
 
 
-def test_multi_user_strict_isolation():
+def test_library_returns_one_card_for_duplicate_video_tasks(monkeypatch, tmp_path):
+    monkeypatch.setattr(main, "OUTPUT_DIR", tmp_path)
+    user, _, headers = create_test_user(name="No Duplicate Cards")
+    video_id = "samevideo01"
+    older = str(uuid.uuid4())
+    newer = str(uuid.uuid4())
+    create_task(older, status="completed", url=f"https://youtube.com/watch?v={video_id}", title="Real Video", user_id=user["id"], video_id=video_id)
+    create_task(newer, status="completed", url=f"https://youtube.com/watch?v={video_id}", title="Lecture Study Notes", user_id=user["id"], video_id=video_id)
+    (tmp_path / f"{video_id}.json").write_text("{}", encoding="utf-8")
+
+    res = client.get("/lectures", headers=headers)
+
+    assert res.status_code == 200
+    assert res.json()["count"] == 1
+    assert len(res.json()["lectures"]) == 1
+
+
+def test_multi_user_strict_isolation(monkeypatch, tmp_path):
     """User A cannot see User B's lectures, and vice versa."""
+    monkeypatch.setattr(main, "OUTPUT_DIR", tmp_path)
     user_a, _, headers_a = create_test_user(name="User A")
     user_b, _, headers_b = create_test_user(name="User B")
 
     # Create 2 lectures for User A
     tid_a1 = str(uuid.uuid4())
     tid_a2 = str(uuid.uuid4())
-    create_task(tid_a1, status="completed", url="https://youtube.com/watch?v=a1", title="Lecture A1", user_id=user_a["id"])
+    create_task(tid_a1, status="completed", url="https://youtube.com/watch?v=a1", title="Lecture A1", user_id=user_a["id"], video_id="a1")
     create_task(tid_a2, status="processing", url="https://youtube.com/watch?v=a2", title="Lecture A2", user_id=user_a["id"])
 
     # Create 1 lecture for User B
     tid_b1 = str(uuid.uuid4())
-    create_task(tid_b1, status="completed", url="https://youtube.com/watch?v=b1", title="Lecture B1", user_id=user_b["id"])
+    create_task(tid_b1, status="completed", url="https://youtube.com/watch?v=b1", title="Lecture B1", user_id=user_b["id"], video_id="b1")
+    (tmp_path / "a1.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "b1.json").write_text("{}", encoding="utf-8")
 
     # Query as User A
     res_a = client.get("/lectures", headers=headers_a)
     assert res_a.status_code == 200
     lectures_a = res_a.json()["lectures"]
-    assert len(lectures_a) == 2
+    assert len(lectures_a) == 1
     task_ids_a = {l["task_id"] for l in lectures_a}
-    assert task_ids_a == {tid_a1, tid_a2}
+    assert task_ids_a == {tid_a1}
     assert tid_b1 not in task_ids_a
 
     # Query as User B
@@ -111,17 +134,20 @@ def test_multi_user_strict_isolation():
     assert lectures_b[0]["task_id"] == tid_b1
 
 
-def test_localstorage_migration_and_claim_flow():
+def test_localstorage_migration_and_claim_flow(monkeypatch, tmp_path):
     """
     Simulates migration of unowned localStorage tasks into an authenticated user's account.
     """
+    monkeypatch.setattr(main, "OUTPUT_DIR", tmp_path)
     user, _, headers = create_test_user(name="Migrating User")
 
     # Create 2 legacy unowned tasks (simulating previous anonymous visits)
     tid_unowned_1 = str(uuid.uuid4())
     tid_unowned_2 = str(uuid.uuid4())
-    create_task(tid_unowned_1, status="completed", url="https://youtube.com/watch?v=legacy1", title="Legacy Lecture 1")
-    create_task(tid_unowned_2, status="completed", url="https://youtube.com/watch?v=legacy2", title="Legacy Lecture 2")
+    create_task(tid_unowned_1, status="completed", url="https://youtube.com/watch?v=legacy1", title="Legacy Lecture 1", video_id="legacy1")
+    create_task(tid_unowned_2, status="completed", url="https://youtube.com/watch?v=legacy2", title="Legacy Lecture 2", video_id="legacy2")
+    (tmp_path / "legacy1.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "legacy2.json").write_text("{}", encoding="utf-8")
 
     # Call claim-local with the task IDs
     res_claim = client.post("/lectures/claim-local", json={"task_ids": [tid_unowned_1, tid_unowned_2]}, headers=headers)
@@ -164,10 +190,11 @@ def test_claim_cannot_steal_foreign_owned_tasks():
     assert len(res_attacker.json()["lectures"]) == 0
 
 
-def test_logout_and_login_preserves_lectures():
+def test_logout_and_login_preserves_lectures(monkeypatch, tmp_path):
     """
     Logging in with credentials across sessions preserves all tasks in SQLite.
     """
+    monkeypatch.setattr(main, "OUTPUT_DIR", tmp_path)
     email = f"persist_{uuid.uuid4().hex[:8]}@lectra.ai"
     pwd = "PersistentPass123!"
 
@@ -179,7 +206,8 @@ def test_logout_and_login_preserves_lectures():
 
     # 2. Add lecture to user
     tid = str(uuid.uuid4())
-    create_task(tid, status="completed", url="https://youtube.com/watch?v=persist", title="Permanent Class", user_id=user_id)
+    create_task(tid, status="completed", url="https://youtube.com/watch?v=persist", title="Permanent Class", user_id=user_id, video_id="persist")
+    (tmp_path / "persist.json").write_text("{}", encoding="utf-8")
 
     # 3. Verify lecture is returned
     r1 = client.get("/lectures", headers={"Authorization": f"Bearer {token1}"})

@@ -34,24 +34,33 @@ export default function Dropdown({ trigger, items = [], align = 'right', width =
     };
   }, [open, close]);
 
+  const triggerNode = React.isValidElement(trigger)
+    ? React.cloneElement(trigger, {
+        'aria-haspopup': 'menu',
+        'aria-expanded': open,
+        onClick: (event) => {
+          trigger.props.onClick?.(event);
+          if (!event.defaultPrevented && !trigger.props.disabled) {
+            setOpen((value) => !value);
+          }
+        },
+        onKeyDown: (event) => {
+          trigger.props.onKeyDown?.(event);
+          if (
+            trigger.type !== 'button' &&
+            !event.defaultPrevented &&
+            (event.key === 'Enter' || event.key === ' ')
+          ) {
+            event.preventDefault();
+            setOpen((value) => !value);
+          }
+        },
+      })
+    : trigger;
+
   return (
     <div ref={rootRef} style={{ position: 'relative', display: 'inline-flex' }}>
-      <span
-        onClick={() => setOpen((v) => !v)}
-        role="button"
-        tabIndex={0}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            setOpen((v) => !v);
-          }
-        }}
-        style={{ display: 'inline-flex' }}
-      >
-        {trigger}
-      </span>
+      {triggerNode}
 
       {open && (
         <div

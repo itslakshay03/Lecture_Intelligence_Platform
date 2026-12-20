@@ -217,17 +217,25 @@ export async function fetchTaskStatus(taskId) {
     throw await parseError(response, `Failed to fetch status for task ${taskId}`);
   }
 
-  return response.json();
+  const task = await response.json();
+  if (task?.task_id !== taskId) {
+    throw new Error('The server returned status for a different processing task.');
+  }
+  return task;
 }
 
-export async function fetchTaskContent(taskId) {
-  const response = await requestJson(`${API_BASE_URL}/tasks/${taskId}/content`);
+export async function fetchTaskContent(taskId, { signal } = {}) {
+  const response = await requestJson(`${API_BASE_URL}/tasks/${taskId}/content`, { signal });
 
   if (!response.ok) {
     throw await parseError(response, `Failed to fetch study pack for task ${taskId}`);
   }
 
-  return response.json();
+  const studyPack = await response.json();
+  if (studyPack?.task_id !== taskId) {
+    throw new Error('The server returned a Study Pack for a different processing task.');
+  }
+  return studyPack;
 }
 
 export function getDownloadUrl(taskId) {

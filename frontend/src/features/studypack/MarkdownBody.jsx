@@ -11,6 +11,56 @@ import { matchCallout, slugify, stripLeadingEmoji } from './lib/notes';
 const REMARK = [remarkGfm, remarkMath];
 const REHYPE = [rehypeKatex];
 
+/**
+ * Study notes from older generations sometimes contain raw LaTex commands
+ * (for example `\\sqrt{5}` or `p^2`) without Markdown math delimiters.
+ * remark-math correctly renders delimited expressions only, so normalise the
+ * legacy form before rendering. Code fences and already-delimited math stay
+ * untouched.
+ */
+function normalizeMathMarkdown(markdown = '') {
+  const source = String(markdown)
+    // MathJax delimiters emitted by earlier prompts are converted to the
+    // dollar delimiters understood by remark-math.
+    .replace(/\\\[([\s\S]*?)\\\]/g, (_, expression) => `\n$$${expression.trim()}$$\n`)
+    .replace(/\\\(([^\n]*?)\\\)/g, (_, expression) => `$${expression.trim()}$`);
+
+  return source.split(/(```[\s\S]*?```)/g).map((part, index) => {
+    if (index % 2 === 1) return part;
+
+    const protectedMath = [];
+    const protect = (value) => {
+      protectedMath.push(value);
+      return `@@LECTRA_MATH_${protectedMath.length - 1}@@`;
+    };
+
+    // Do not alter expressions that already have valid math delimiters.
+    let normalised = part.replace(/\$\$[\s\S]*?\$\$|\$[^$\n]+\$/g, protect);
+
+    // Fractions are handled before roots so nested forms such as
+    // \frac{1}{\sqrt{2}} remain one valid KaTeX expression.
+    normalised = normalised.replace(
+      /\\frac\{(?:[^{}]|\{[^{}]*\})*\}\{(?:[^{}]|\{[^{}]*\})*\}/g,
+      (expression) => protect(`$${expression}$`),
+    );
+    normalised = normalised.replace(
+      /\\sqrt(?:\[[^\]]+\])?\{[^{}]+\}/g,
+      (expression) => protect(`$${expression}$`),
+    );
+    normalised = normalised.replace(
+      /\\(?:implies|iff|leq|geq|neq|approx|times|cdot|div|pm|infty|ldots|dots|therefore|because|Rightarrow|Leftarrow)\b/g,
+      (expression) => protect(`$${expression}$`),
+    );
+    // Render common variable powers as superscripts: p^2, q^{2}, 5q^2, etc.
+    normalised = normalised.replace(
+      /\b(?:[A-Za-z]|\d+[A-Za-z])(?:_[A-Za-z0-9]+)?\^(?:\{[^{}]+\}|\d+)\b/g,
+      (expression) => protect(`$${expression}$`),
+    );
+
+    return normalised.replace(/@@LECTRA_MATH_(\d+)@@/g, (_, position) => protectedMath[Number(position)]);
+  }).join('');
+}
+
 function flatten(children) {
   return React.Children.toArray(children)
     .map((c) => (typeof c === 'string' ? c : typeof c === 'number' ? String(c) : c?.props?.children ? flatten(c.props.children) : ''))
@@ -85,7 +135,7 @@ const components = {
 export default function MarkdownBody({ children }) {
   return (
     <ReactMarkdown remarkPlugins={REMARK} rehypePlugins={REHYPE} components={components}>
-      {children}
+      {normalizeMathMarkdown(children)}
     </ReactMarkdown>
   );
 }

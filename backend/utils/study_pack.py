@@ -3,8 +3,64 @@ import json
 import random
 import logging
 from typing import Dict, Any, List
+from utils.timestamps import (
+    format_timestamp,
+    normalize_timestamp,
+    normalize_transcript_segments,
+    snap_to_segment,
+)
 
 logger = logging.getLogger("study_pack")
+
+# Bump this whenever the deterministic flashcard builder changes. Saved packs
+# use it to repair old decks exactly once on their next read.
+FLASHCARD_GENERATION_VERSION = 2
+
+_INTERNAL_NOTE_MARKER_RE = re.compile(
+    r"<\s*!\s*--?\s*lectra-start\s*:\s*[^>\n]*(?:--?>|$)\s*",
+    re.IGNORECASE,
+)
+
+
+def _strip_internal_note_markers(value: Any) -> str:
+    """Remove processing-only timestamp comments from learner-facing content."""
+    return _INTERNAL_NOTE_MARKER_RE.sub("", str(value or "")).strip()
+
+
+def sanitize_study_pack_display_content(study_pack: Dict[str, Any]) -> Dict[str, Any]:
+    """Strip internal timestamp comments without losing the separate timing data."""
+    if not isinstance(study_pack, dict):
+        return study_pack
+
+    for field in ("notes_markdown", "overview", "title"):
+        if isinstance(study_pack.get(field), str):
+            study_pack[field] = _strip_internal_note_markers(study_pack[field])
+
+    topics = study_pack.get("topics")
+    if isinstance(topics, list):
+        for topic in topics:
+            if not isinstance(topic, dict):
+                continue
+            for field in ("title", "content"):
+                if isinstance(topic.get(field), str):
+                    topic[field] = _strip_internal_note_markers(topic[field])
+            if isinstance(topic.get("key_points"), list):
+                topic["key_points"] = [
+                    _strip_internal_note_markers(point)
+                    for point in topic["key_points"]
+                    if _strip_internal_note_markers(point)
+                ]
+
+    content_map = study_pack.get("content_map")
+    if isinstance(content_map, list):
+        for item in content_map:
+            if not isinstance(item, dict):
+                continue
+            for field in ("label", "description"):
+                if isinstance(item.get(field), str):
+                    item[field] = _strip_internal_note_markers(item[field])
+
+    return study_pack
 
 # Matches transcript cue markers in either "[MM:SS]" or "[H:MM:SS]" form.
 # The optional first group captures hours; the second group tolerates legacy
@@ -146,11 +202,201 @@ def _extract_grounded_timestamps(
 
     return grounded_list
 
+_TOKEN_STOPWORDS = {
+    "about", "after", "also", "and", "are", "based", "before", "between",
+    "concept", "definition", "example", "from", "into", "lecture", "main",
+    "overview", "system", "that", "the", "their", "this", "through", "using",
+    "versus", "with", "what", "when", "where", "which",
+}
+_CANONICAL_CUE_RE = re.compile(
+    r"\[?\s*(?:\u23f1\ufe0f?\s*)?(?:(\d{1,2}):)?(\d{1,3}):(\d{2})\s*\]?"
+)
+
+
+def _tokens(value: str) -> List[str]:
+    return [
+        token.lower() for token in re.findall(r"[A-Za-z0-9]+", str(value or ""))
+        if len(token) >= 3 and token.lower() not in _TOKEN_STOPWORDS
+    ]
+
+
+def _legacy_cue_segments(transcript_text: str, duration: float) -> List[Dict[str, Any]]:
+    """Converts old inline cue text into segment-like windows without inventing time."""
+    matches = list(_CANONICAL_CUE_RE.finditer(transcript_text or ""))
+    raw_segments = []
+    for index, match in enumerate(matches):
+        seconds = _cue_to_seconds(match.group(1), match.group(2), match.group(3))
+        text_end = matches[index + 1].start() if index + 1 < len(matches) else len(transcript_text)
+        text = transcript_text[match.end():text_end].strip()
+        raw_segments.append({"start_seconds": seconds, "text": text})
+    return normalize_transcript_segments(raw_segments, duration or None)
+
+
+def _explicit_topic_time(topic: Dict[str, Any]) -> Any:
+    for field in ("start_seconds", "seconds", "sec", "start", "timestamp", "time"):
+        if field in topic and topic[field] is not None:
+            normalized = normalize_timestamp(topic[field])
+            if normalized is not None:
+                return normalized
+    marker = re.search(r"lectra-start:\s*([0-9:.]+)", str(topic.get("content") or ""), re.IGNORECASE)
+    if marker:
+        return normalize_timestamp(marker.group(1))
+    marker = _CANONICAL_CUE_RE.search(str(topic.get("content") or ""))
+    if marker:
+        return _cue_to_seconds(marker.group(1), marker.group(2), marker.group(3))
+    return None
+
+
+def _match_topic_segment(
+    topic: Dict[str, Any],
+    segments: List[Dict[str, Any]],
+    minimum_start: float,
+) -> Dict[str, Any] | None:
+    title_terms = set(_tokens(topic.get("title", "")))
+    detail_terms = set(_tokens(" ".join(topic.get("key_points") or []))) - title_terms
+    best_segment = None
+    best_score = 0
+
+    for index, segment in enumerate(segments):
+        if segment["start_seconds"] < minimum_start:
+            continue
+        window_end = segment["start_seconds"] + 30
+        window_text = " ".join(
+            item["text"] for item in segments[index:index + 10]
+            if item["start_seconds"] <= window_end
+        ).lower()
+        title_hits = sum(1 for term in title_terms if term in window_text)
+        detail_hits = sum(1 for term in detail_terms if term in window_text)
+        score = title_hits * 4 + min(detail_hits, 5)
+        qualifies = title_hits >= 1 or detail_hits >= 2
+        if qualifies and score > best_score:
+            best_score = score
+            best_segment = segment
+    return best_segment
+
+
+def _build_grounded_content_map(
+    topics: List[Dict],
+    transcript_text: str = "",
+    transcript_segments: List[Dict] | None = None,
+    duration: float = 0.0,
+) -> tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Maps generated topics to real caption boundaries and returns timed + full maps."""
+    segments = normalize_transcript_segments(transcript_segments or [], duration or None)
+    if not segments:
+        segments = _legacy_cue_segments(transcript_text, duration)
+
+    content_map: List[Dict[str, Any]] = []
+    used_seconds = set()
+
+    if segments and segments[0]["start_seconds"] <= 30:
+        intro_seconds = int(segments[0]["start_seconds"])
+        used_seconds.add(intro_seconds)
+        content_map.append({
+            "label": "Lecture Introduction & Overview",
+            "description": segments[0]["text"],
+            "start_seconds": intro_seconds,
+            "time": format_timestamp(intro_seconds),
+            "grounding": "transcript_segment",
+        })
+
+    last_matched_seconds = -1.0
+    for index, topic in enumerate(topics):
+        title = re.sub(r"^[^A-Za-z0-9]+", "", str(topic.get("title") or f"Topic {index + 1}")).strip()
+        title = re.sub(
+            r"^\[?(?:â±|⏱)?\s*\d{1,2}:\d{2}(?::\d{2})?\]?\s*",
+            "",
+            title,
+        ).strip()
+        description = re.sub(r"[*_`]", "", str((topic.get("key_points") or [""])[0])).strip()
+        matched_segment = None
+        proposed = _explicit_topic_time(topic)
+        if proposed is not None and segments:
+            candidate = snap_to_segment(proposed, segments)
+            if candidate:
+                matched_segment = candidate
+        if matched_segment is None and segments:
+            matched_segment = _match_topic_segment(topic, segments, last_matched_seconds)
+
+        start_seconds = None
+        if matched_segment is not None:
+            candidate_seconds = int(matched_segment["start_seconds"])
+            # The synthetic introduction already represents the first caption.
+            # Do not turn a generated topic grounded to that same caption into
+            # a second, untimed row at the end of the content map.
+            if candidate_seconds in used_seconds:
+                last_matched_seconds = max(
+                    last_matched_seconds,
+                    float(matched_segment["start_seconds"]),
+                )
+                continue
+            if candidate_seconds not in used_seconds and (duration <= 0 or candidate_seconds < duration):
+                start_seconds = candidate_seconds
+                used_seconds.add(candidate_seconds)
+                topic["start_seconds"] = start_seconds
+                topic["seconds"] = start_seconds
+                topic["timestamp"] = format_timestamp(start_seconds)
+                last_matched_seconds = float(matched_segment["start_seconds"])
+
+        content_map.append({
+            "label": title,
+            "description": description,
+            "start_seconds": start_seconds,
+            "time": format_timestamp(start_seconds) if start_seconds is not None else None,
+            "grounding": "transcript_segment" if start_seconds is not None else None,
+        })
+
+    content_map = sorted(
+        enumerate(content_map),
+        key=lambda pair: (
+            pair[1].get("start_seconds") is None,
+            pair[1].get("start_seconds") if pair[1].get("start_seconds") is not None else pair[0],
+        ),
+    )
+    content_map = [item for _, item in content_map]
+
+    timed = [
+        {
+            "time": item["time"],
+            "sec": item["start_seconds"],
+            "start_seconds": item["start_seconds"],
+            "label": item["label"],
+            "description": item.get("description", ""),
+            "grounding": item.get("grounding"),
+        }
+        for item in content_map
+        if item.get("start_seconds") is not None
+    ]
+    timed.sort(key=lambda item: item["start_seconds"])
+    return timed, content_map
+
+
+def _extract_grounded_timestamps(
+    topics: List[Dict],
+    notes_md: str,
+    transcript_text: str = "",
+    duration: float = 0.0,
+    video_id: str = "",
+    transcript_segments: List[Dict] | None = None,
+) -> List[Dict]:
+    """Compatibility entry point backed by real transcript segment boundaries."""
+    del notes_md, video_id
+    timed, _ = _build_grounded_content_map(
+        topics,
+        transcript_text=transcript_text,
+        transcript_segments=transcript_segments,
+        duration=duration,
+    )
+    return timed
+
+
 def parse_notes_to_study_pack(
     notes_md: str,
     video_id: str,
     duration: float = 0.0,
-    transcript_text: str = ""
+    transcript_text: str = "",
+    transcript_segments: List[Dict] | None = None,
+    metadata: Dict[str, Any] | None = None,
 ) -> Dict[str, Any]:
     """
     Parses Markdown study notes into a rich, structured Study Pack JSON object
@@ -210,12 +456,12 @@ def parse_notes_to_study_pack(
         })
 
     # 4. Generate Grounded Timestamps based on actual duration and transcript cues
-    timestamps = _extract_grounded_timestamps(
+    normalized_segments = normalize_transcript_segments(transcript_segments or [], duration or None)
+    timestamps, content_map = _build_grounded_content_map(
         topics=topics,
-        notes_md=notes_md,
         transcript_text=transcript_text,
+        transcript_segments=normalized_segments,
         duration=duration,
-        video_id=video_id
     )
 
     # 5. Generate Interactive Quiz Questions from Key Points & Terms
@@ -230,7 +476,7 @@ def parse_notes_to_study_pack(
     # 8. Generate Interview Questions
     interview_questions = _build_interview_questions(notes_md, topics)
 
-    return {
+    study_pack = {
         "video_id": video_id,
         "title": title,
         "overview": overview,
@@ -238,12 +484,208 @@ def parse_notes_to_study_pack(
         "video_duration": float(duration),
         "video_duration_formatted": _format_duration(duration),
         "timestamps": timestamps,
+        "content_map": content_map,
+        "transcript_segments": normalized_segments,
         "topics": topics,
         "quiz": quiz,
         "flashcards": flashcards,
+        "flashcard_generation_version": FLASHCARD_GENERATION_VERSION,
         "revision_plan": revision_plan,
         "interview_questions": interview_questions
     }
+    study_pack = sanitize_study_pack_display_content(study_pack)
+    return enrich_study_pack_metadata(study_pack, metadata)
+
+
+_SUBJECT_PATTERNS = (
+    ("Operating Systems", (r"\boperating systems?\b", r"\bmulti[- ]?programm", r"\bmulti[- ]?task")),
+    ("Database Management Systems", (r"\bdbms\b", r"\bdatabase management", r"\bsql\b", r"\bschema architecture")),
+    ("Computer Networks", (r"\bcomputer network", r"\bosi model\b", r"\bdata link layer\b", r"\bsubnet", r"\bnetwork topolog")),
+    ("Artificial Intelligence", (r"\bartificial intelligence\b", r"\bintelligent agents?\b", r"\bproblem solving and search strategies\b")),
+    ("Theory of Computation", (r"\bcontext[- ]free grammar\b", r"\bformal language", r"\bautomata\b")),
+    ("Mathematics", (r"\btrigonometry\b", r"\bvectors?\b", r"\bcalculus\b", r"\balgebra\b")),
+    ("Renewable Energy", (r"\brenewable energy\b", r"\bsolar energy\b", r"\bwind energy\b")),
+)
+
+
+def infer_lecture_subject(title: str = "", notes_md: str = "") -> str:
+    """Returns a conservative subject label grounded in the lecture title/content."""
+    title_text = str(title or "").lower()
+    notes_text = str(notes_md or "").lower()[:12000]
+
+    for subject, patterns in _SUBJECT_PATTERNS:
+        if any(re.search(pattern, title_text, re.IGNORECASE) for pattern in patterns):
+            return subject
+    for subject, patterns in _SUBJECT_PATTERNS:
+        if any(re.search(pattern, notes_text, re.IGNORECASE) for pattern in patterns):
+            return subject
+    return ""
+
+
+def enrich_study_pack_metadata(
+    study_pack: Dict[str, Any],
+    metadata: Dict[str, Any] | None = None,
+) -> Dict[str, Any]:
+    """Adds authoritative source metadata and a content-grounded subject.
+
+    The generated Markdown heading is useful as a fallback, but it is not the
+    lecture's canonical name.  Whenever YouTube supplies a source title, keep
+    that exact title so library cards cannot degrade to labels such as
+    ``Lecture Study Notes``.
+    """
+    source = metadata or {}
+    source_title = source.get("source_title") or source.get("title")
+    if source_title and str(source_title).strip():
+        study_pack["title"] = str(source_title).strip()
+
+    channel = (
+        study_pack.get("channel")
+        or source.get("channel")
+        or source.get("channel_name")
+        or source.get("author_name")
+        or source.get("uploader")
+    )
+    subject = (
+        study_pack.get("subject")
+        or source.get("subject")
+        or infer_lecture_subject(study_pack.get("title", ""), study_pack.get("notes_markdown", ""))
+    )
+
+    if channel:
+        study_pack["channel"] = str(channel).strip()
+    if subject:
+        study_pack["subject"] = str(subject).strip()
+    return study_pack
+
+
+def enrich_study_pack_content_map(study_pack: Dict[str, Any]) -> Dict[str, Any]:
+    """Adds the canonical content-map schema without fabricating legacy timing."""
+    if isinstance(study_pack.get("content_map"), list):
+        return study_pack
+
+    topics = study_pack.get("topics") if isinstance(study_pack.get("topics"), list) else []
+    duration = float(study_pack.get("video_duration") or 0)
+    segments = normalize_transcript_segments(study_pack.get("transcript_segments") or [], duration or None)
+    if segments:
+        timestamps, content_map = _build_grounded_content_map(
+            topics,
+            transcript_segments=segments,
+            duration=duration,
+        )
+        study_pack["timestamps"] = timestamps
+        study_pack["content_map"] = content_map
+        return study_pack
+
+    existing = []
+    for item in study_pack.get("timestamps") or []:
+        if not isinstance(item, dict):
+            continue
+        seconds = normalize_timestamp(item.get("start_seconds", item.get("sec")))
+        label = str(item.get("label") or "").strip()
+        if seconds is None or (duration > 0 and seconds >= duration):
+            continue
+        # Older builders added this entry unconditionally, so it is not proof
+        # that the source transcript actually exposed a zero-second boundary.
+        if seconds == 0 and label.lower() == "lecture introduction & overview":
+            continue
+        existing.append({
+            **item,
+            "sec": int(seconds),
+            "start_seconds": int(seconds),
+            "time": format_timestamp(seconds),
+        })
+    existing.sort(key=lambda item: item["start_seconds"])
+    study_pack["timestamps"] = existing
+
+    by_label = {str(item.get("label") or "").lower(): item for item in existing}
+    content_map = [
+        {
+            "label": item.get("label") or "Lecture section",
+            "description": item.get("description") or "",
+            "start_seconds": item["start_seconds"],
+            "time": item["time"],
+            "grounding": item.get("grounding") or "legacy_transcript_cue",
+        }
+        for item in existing
+    ]
+    for index, topic in enumerate(topics):
+        label = re.sub(r"^[^A-Za-z0-9]+", "", str(topic.get("title") or f"Topic {index + 1}")).strip()
+        timed = by_label.get(label.lower())
+        if timed:
+            continue
+        content_map.append({
+            "label": label,
+            "description": re.sub(r"[*_`]", "", str((topic.get("key_points") or [""])[0])).strip(),
+            "start_seconds": None,
+            "time": None,
+            "grounding": None,
+        })
+    study_pack["content_map"] = content_map
+    return study_pack
+
+
+def rebuild_study_pack_content_map(study_pack: Dict[str, Any]) -> Dict[str, Any]:
+    """Rebuilds a pack's map from its real transcript segments.
+
+    Unlike ``enrich_study_pack_content_map``, this intentionally replaces an
+    existing partial legacy map.  It never manufactures a timestamp: every
+    playable entry is snapped to a stored provider caption boundary.
+    """
+    topics = study_pack.get("topics") if isinstance(study_pack.get("topics"), list) else []
+    duration = float(study_pack.get("video_duration") or 0)
+    segments = normalize_transcript_segments(
+        study_pack.get("transcript_segments") or [],
+        duration or None,
+    )
+    if not segments:
+        return enrich_study_pack_content_map(study_pack)
+
+    study_pack["transcript_segments"] = segments
+    timestamps, content_map = _build_grounded_content_map(
+        topics,
+        transcript_segments=segments,
+        duration=duration,
+    )
+    study_pack["timestamps"] = timestamps
+    study_pack["content_map"] = content_map
+    return study_pack
+
+
+def apply_topic_timestamp_alignment(
+    study_pack: Dict[str, Any],
+    alignments: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Applies AI semantic matches only after grounding them to real captions."""
+    topics = study_pack.get("topics") if isinstance(study_pack.get("topics"), list) else []
+    duration = float(study_pack.get("video_duration") or 0)
+    segments = normalize_transcript_segments(
+        study_pack.get("transcript_segments") or [],
+        duration or None,
+    )
+    if not topics or not segments or not isinstance(alignments, list):
+        return study_pack
+
+    for item in alignments:
+        if not isinstance(item, dict):
+            continue
+        try:
+            topic_index = int(item.get("topic_index"))
+        except (TypeError, ValueError):
+            continue
+        if topic_index < 0 or topic_index >= len(topics):
+            continue
+        proposed = normalize_timestamp(item.get("start_seconds"))
+        if proposed is None or (duration > 0 and proposed >= duration):
+            continue
+        segment = snap_to_segment(proposed, segments)
+        if not segment:
+            continue
+        seconds = int(segment["start_seconds"])
+        topics[topic_index]["start_seconds"] = seconds
+        topics[topic_index]["seconds"] = seconds
+        topics[topic_index]["timestamp"] = format_timestamp(seconds)
+
+    return rebuild_study_pack_content_map(study_pack)
 
 def _build_quiz_questions(notes_md: str, topics: List[Dict]) -> List[Dict]:
     """Generates structured multiple choice quiz questions derived from lecture notes."""
@@ -397,38 +839,140 @@ def _balance_quiz_options(quiz: List[Dict]) -> List[Dict]:
 
     return quiz
 
+def _clean_flashcard_text(value: Any) -> str:
+    """Remove note-formatting artifacts without changing the lecture meaning."""
+    text = str(value or "")
+    text = re.sub(r"<!--\s*lectra-start:[^>]+-->", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"\[?\s*[⏱]?\s*\d{1,2}:\d{2}(?::\d{2})?\s*\]?", "", text)
+    text = re.sub(r"\*\*(?:Key Fact|Definition|Key Point)\*\*\s*:\s*", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"\*{1,3}([^*]+)\*{1,3}", r"\1", text)
+    text = re.sub(r"^[^A-Za-z0-9]+", "", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
 def _build_flashcards(notes_md: str, topics: List[Dict]) -> List[Dict]:
-    """Generates interactive flashcards derived from key lecture concepts."""
-    cards = []
-    fc_id = 1
-    
-    # Extract bold terms `**Term**` from notes
-    bold_terms = re.findall(r"\*\*([^*]+)\*\*", notes_md)
-    unique_terms = []
-    for term in bold_terms:
-        clean_t = term.strip()
-        if len(clean_t) > 3 and len(clean_t) < 40 and clean_t not in unique_terms and not clean_t.lower().startswith("key"):
-            unique_terms.append(clean_t)
-            
-    for term in unique_terms[:10]:
-        # Search context sentence
-        match = re.search(r"([^.\n]*?\*\*" + re.escape(term) + r"\*\*[^.\n]*?\.)", notes_md)
-        back = match.group(1).strip() if match else f"Key technical term explained in {topics[0]['title'] if topics else 'the lecture'}."
-        cards.append({
-            "id": f"fc-{fc_id}",
-            "front": f"What is {term}?",
-            "back": back
-        })
-        fc_id += 1
+    """Build one grounded recall card for every meaningful lecture topic.
+
+    The previous implementation stopped at ten cards, so unrelated long
+    lectures always looked the same and later content was dropped. Deck size
+    now follows the topics extracted from the actual video lecture.
+    """
+    cards: List[Dict[str, Any]] = []
+    seen_fronts = set()
+
+    def add_card(front: Any, back: Any, topic: Any = "") -> bool:
+        clean_front = _clean_flashcard_text(front)
+        clean_back = _clean_flashcard_text(back)
+        key = clean_front.casefold()
+        if not clean_front or not clean_back or key in seen_fronts:
+            return False
+        seen_fronts.add(key)
+        card = {
+            "id": f"fc-{len(cards) + 1}",
+            "front": clean_front,
+            "back": clean_back,
+        }
+        clean_topic = _clean_flashcard_text(topic)
+        if clean_topic:
+            card["topic"] = clean_topic
+        cards.append(card)
+        return True
+
+    # One card per topic keeps the deck proportional to the lecture. Prefer an
+    # explicit Q&A fact when one exists; otherwise use the topic's key points.
+    for topic in topics:
+        title = _clean_flashcard_text(topic.get("title"))
+        lowered_title = title.casefold()
+        points = [
+            _clean_flashcard_text(point)
+            for point in (topic.get("key_points") or [])
+            if _clean_flashcard_text(point)
+        ]
+        if (
+            not title
+            or not points
+            or "welcome back" in lowered_title
+            or "youtube channel" in lowered_title
+        ):
+            continue
+
+        added = False
+        for clean_point in points:
+            if "?" not in clean_point:
+                continue
+            question, answer = clean_point.split("?", 1)
+            if answer.strip():
+                added = add_card(f"{question.strip()}?", answer, title)
+                if added:
+                    break
+
+        if not added:
+            topic_question = title.split("?", 1)[0].strip() + "?" if "?" in title else ""
+            add_card(
+                topic_question or f"What does the lecture explain about {title}?",
+                " ".join(points[:2]),
+                title,
+            )
+
+    # Very old packs may not have usable topics. Keep a grounded fallback for
+    # them instead of leaving the flashcard view empty.
+    if not cards:
+        for term in re.findall(r"\*\*([^*]+)\*\*", notes_md):
+            clean_term = _clean_flashcard_text(term)
+            lowered_term = clean_term.casefold()
+            if (
+                len(clean_term) <= 3
+                or len(clean_term) >= 80
+                or len(clean_term.split()) > 8
+                or lowered_term in {"key fact", "key point", "definition"}
+            ):
+                continue
+            match = re.search(
+                r"([^.\n]*?\*\*" + re.escape(term) + r"\*\*[^.\n]*?\.)",
+                notes_md,
+            )
+            if match:
+                add_card(f"What is {clean_term}?", match.group(1), clean_term)
 
     if not cards:
-        cards.append({
-            "id": "fc-1",
-            "front": "What is the primary lecture focus?",
-            "back": topics[0]["title"] if topics else "Core Lecture Concepts"
-        })
+        fallback_title = _clean_flashcard_text(topics[0].get("title")) if topics else ""
+        add_card(
+            "What is the primary lecture focus?",
+            fallback_title or "Core lecture concepts",
+        )
 
     return cards
+
+
+def ensure_study_pack_flashcards(study_pack: Dict[str, Any]) -> Dict[str, Any]:
+    """Repair incomplete legacy decks from their own saved notes and topics."""
+    if not isinstance(study_pack, dict):
+        return study_pack
+
+    topics = study_pack.get("topics") if isinstance(study_pack.get("topics"), list) else []
+    rebuilt = _build_flashcards(str(study_pack.get("notes_markdown") or ""), topics)
+    existing = study_pack.get("flashcards") if isinstance(study_pack.get("flashcards"), list) else []
+    valid_existing = [
+        card for card in existing
+        if isinstance(card, dict)
+        and _clean_flashcard_text(card.get("front") or card.get("question") or card.get("term"))
+        and _clean_flashcard_text(card.get("back") or card.get("answer") or card.get("definition"))
+    ]
+
+    stored_version = study_pack.get("flashcard_generation_version", 0)
+    try:
+        stored_version = int(stored_version)
+    except (TypeError, ValueError):
+        stored_version = 0
+
+    if rebuilt and (
+        stored_version < FLASHCARD_GENERATION_VERSION
+        or len(rebuilt) != len(valid_existing)
+    ):
+        study_pack["flashcards"] = rebuilt
+        study_pack["flashcard_backfill_version"] = FLASHCARD_GENERATION_VERSION
+    study_pack["flashcard_generation_version"] = FLASHCARD_GENERATION_VERSION
+    return study_pack
 
 def _build_revision_plan(topics: List[Dict]) -> List[Dict]:
     """Generates a spaced-repetition revision schedule mapped to lecture subtopics."""

@@ -1,13 +1,12 @@
 import React from 'react';
 import { Video, ScrollText, Sparkles } from 'lucide-react';
-import HeroVisual from './HeroVisual';
-import DashboardTip from './DashboardTip';
+import LectureInput from './LectureInput';
 
 /** Only real, implemented capabilities — no upload/OCR claims. */
 const CAPABILITIES = [
-  { label: 'YouTube', icon: Video },
+  { label: 'YouTube lectures', icon: Video },
   { label: 'Auto transcript', icon: ScrollText },
-  { label: 'AI study pack', icon: Sparkles },
+  { label: 'Grounded notes, quizzes & flashcards', icon: Sparkles },
 ];
 
 /**
@@ -27,20 +26,22 @@ function getGreeting() {
  * No CTA button here — the primary action lives in the Process Lecture
  * card directly below (see DashboardHome).
  */
-export default function DashboardHero() {
+export default function DashboardHero({ onSubmit, isLoading }) {
   return (
     <header className="dash-hero lai-animate-fade-in">
       <div className="dash-hero-text">
         <span className="dash-hero-eyebrow">{getGreeting()} <span aria-hidden="true">👋</span></span>
 
         <h1 className="dash-hero-title">
-          Turn any lecture into a complete study pack with the power of AI.
+          Turn lectures into AI-powered study material
         </h1>
 
         <p className="dash-hero-desc">
-          Paste a lecture video and LectraAI reads the transcript, then generates grounded notes,
-          a quiz, flashcards, a revision plan and interview questions.
+          Paste a YouTube lecture and generate structured notes, quizzes, flashcards,
+          important topics and a personalized revision plan.
         </p>
+
+        <LectureInput onSubmit={onSubmit} isLoading={isLoading} compact />
 
         <div className="dash-hero-pills">
           {CAPABILITIES.map(({ label, icon: Icon }) => (
@@ -52,10 +53,6 @@ export default function DashboardHero() {
         </div>
       </div>
 
-      <div className="dash-hero-side">
-        <HeroVisual />
-        <DashboardTip compact />
-      </div>
     </header>
   );
 }

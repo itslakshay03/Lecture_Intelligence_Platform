@@ -8,6 +8,7 @@ import { LoadingPanel } from '@/components/ui/Spinner';
 const DashboardPage = lazy(() => import('@/pages/DashboardPage'));
 const LectureProcessingPage = lazy(() => import('@/pages/LectureProcessingPage'));
 const LibraryPage = lazy(() => import('@/pages/LibraryPage'));
+const StudyToolsPage = lazy(() => import('@/pages/StudyToolsPage'));
 const SearchPage = lazy(() => import('@/pages/SearchPage'));
 const SettingsPage = lazy(() => import('@/pages/SettingsPage'));
 const NotFoundPage = lazy(() => import('@/pages/NotFoundPage'));
@@ -26,7 +27,7 @@ function RouteFallback() {
  * - /register: User account creation
  *
  * Protected workspace routes (AppShell):
- * - /dashboard, /process, /library, /search, /settings
+ * - /dashboard, /process, /library, /study-tools, /search, /settings
  *
  * Legacy deep links (/notes, /quiz, etc.) safely redirect to /dashboard.
  */
@@ -64,6 +65,7 @@ export default function AppRoutes() {
         <Route path="dashboard" element={<DashboardPage />} />
         <Route path="process" element={<LectureProcessingPage />} />
         <Route path="library" element={<LibraryPage />} />
+        <Route path="study-tools" element={<StudyToolsPage />} />
         <Route path="search" element={<SearchPage />} />
         <Route path="settings" element={<SettingsPage />} />
 

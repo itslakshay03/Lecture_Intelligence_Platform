@@ -44,7 +44,7 @@ export default function AboutCard() {
 
       <p style={{ margin: 0, fontSize: '0.85rem', lineHeight: 1.6, color: 'var(--text-muted)' }}>
         Paste a lecture video and LectraAI reads the transcript, then generates a complete study pack — grounded
-        notes, quizzes, flashcards, a spaced-repetition revision plan, and interview questions.
+        notes, quizzes, flashcards, a spaced-repetition revision plan, and important questions.
       </p>
 
       <p style={{ margin: 0, fontSize: '0.8rem', lineHeight: 1.55, color: 'var(--text-muted)' }}>

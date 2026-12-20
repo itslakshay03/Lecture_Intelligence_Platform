@@ -15,7 +15,7 @@ export default function LibrarySearch({ value, onChange, autoFocus = false }) {
         id={inputId}
         type="search"
         className="lib-search-input"
-        placeholder="Search by title or video ID…"
+        placeholder="Search study packs by title…"
         value={value}
         onChange={(e) => onChange(e.target.value)}
         autoFocus={autoFocus}

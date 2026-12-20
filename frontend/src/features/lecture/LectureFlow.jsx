@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useState, useEffect, useCallback } from 'react';
+import React, { lazy, Suspense, useState, useEffect, useCallback, useRef } from 'react';
 import DashboardHome from '@/features/dashboard/DashboardHome';
 import ProcessLectureHome from '@/features/dashboard/ProcessLectureHome';
 import ProcessingView from '@/components/ProcessingView';
@@ -32,6 +32,9 @@ export default function LectureFlow({ homeVariant = 'dashboard' }) {
   const [taskStatus, setTaskStatus] = useState(null);
   const [studyPack, setStudyPack] = useState(null);
   const [isLoading, setIsLoading] = useState(false);
+  const activeTaskRef = useRef(null);
+  const contentRequestRef = useRef({ sequence: 0, controller: null });
+  const submitSequenceRef = useRef(0);
 
   // True only while reopening an already-completed lecture from Dashboard
   // (Continue Learning / Recent Lectures) — a lightweight loading state,
@@ -41,9 +44,18 @@ export default function LectureFlow({ homeVariant = 'dashboard' }) {
 
   const loadCompletedTask = useCallback(
     async (taskId) => {
+      const sequence = contentRequestRef.current.sequence + 1;
+      contentRequestRef.current.controller?.abort();
+      const controller = new AbortController();
+      contentRequestRef.current = { sequence, controller };
       try {
         setTaskStatus({ status: 'processing', message: 'Loading Study Pack...' });
-        const pack = await fetchTaskContent(taskId);
+        const pack = await fetchTaskContent(taskId, { signal: controller.signal });
+        if (
+          controller.signal.aborted
+          || contentRequestRef.current.sequence !== sequence
+          || activeTaskRef.current !== taskId
+        ) return;
         setStudyPack(pack);
         setView('dashboard');
 
@@ -51,7 +63,7 @@ export default function LectureFlow({ homeVariant = 'dashboard' }) {
         const newItem = {
           taskId,
           videoId: pack.video_id,
-          title: pack.title || 'Lecture Study Guide',
+          title: pack.title || 'Untitled Study Pack',
           createdAt: now.toLocaleDateString('en-US', {
             month: 'short',
             day: 'numeric',
@@ -66,6 +78,7 @@ export default function LectureFlow({ homeVariant = 'dashboard' }) {
         addOrUpdateLecture(newItem);
         refreshLectures();
       } catch (err) {
+        if (err?.name === 'AbortError' || controller.signal.aborted) return;
         console.error('Failed loading task content:', err);
         setTaskStatus({ status: 'failed', error: 'Failed to retrieve generated Study Pack data.' });
         toast.error('Could not load study pack', err.message);
@@ -76,18 +89,23 @@ export default function LectureFlow({ homeVariant = 'dashboard' }) {
 
   const handleSubmitUrl = useCallback(
     async (url, forceRefresh) => {
+      const submitSequence = submitSequenceRef.current + 1;
+      submitSequenceRef.current = submitSequence;
       setIsLoading(true);
       setTaskStatus({ status: 'pending', message: 'Submitting request...' });
       setView('processing');
 
       try {
         const res = await submitYoutubeUrl(url, forceRefresh);
+        if (submitSequenceRef.current !== submitSequence) return;
+        activeTaskRef.current = res.task_id;
         setCurrentTaskId(res.task_id);
 
         if (res.status === 'completed') {
           await loadCompletedTask(res.task_id);
         }
       } catch (err) {
+        if (submitSequenceRef.current !== submitSequence) return;
         console.error('Submit error:', err);
         setTaskStatus({
           status: 'failed',
@@ -95,7 +113,7 @@ export default function LectureFlow({ homeVariant = 'dashboard' }) {
         });
         toast.error('Submission failed', err.message || 'Could not reach the backend.');
       } finally {
-        setIsLoading(false);
+        if (submitSequenceRef.current === submitSequence) setIsLoading(false);
       }
     },
     [loadCompletedTask, toast],
@@ -106,17 +124,20 @@ export default function LectureFlow({ homeVariant = 'dashboard' }) {
     if (!currentTaskId || view !== 'processing') return undefined;
 
     const interval = setInterval(async () => {
+      const pollingTaskId = currentTaskId;
       try {
-        const status = await fetchTaskStatus(currentTaskId);
+        const status = await fetchTaskStatus(pollingTaskId);
+        if (activeTaskRef.current !== pollingTaskId) return;
         setTaskStatus(status);
 
         if (status.status === 'completed') {
           clearInterval(interval);
-          await loadCompletedTask(currentTaskId);
+          await loadCompletedTask(pollingTaskId);
         } else if (status.status === 'failed') {
           clearInterval(interval);
         }
       } catch (err) {
+        if (activeTaskRef.current !== pollingTaskId) return;
         console.error('Polling error:', err);
         setTaskStatus({ status: 'failed', error: 'Lost connection to processing task.' });
         clearInterval(interval);
@@ -127,6 +148,10 @@ export default function LectureFlow({ homeVariant = 'dashboard' }) {
   }, [currentTaskId, view, loadCompletedTask]);
 
   const handleNewPack = useCallback(() => {
+    submitSequenceRef.current += 1;
+    contentRequestRef.current.controller?.abort();
+    contentRequestRef.current.sequence += 1;
+    activeTaskRef.current = null;
     setCurrentTaskId(null);
     setTaskStatus(null);
     setStudyPack(null);
@@ -137,6 +162,7 @@ export default function LectureFlow({ homeVariant = 'dashboard' }) {
     async (item) => {
       if (!item.taskId || isOpeningRecent) return;
       setIsOpeningRecent(true);
+      activeTaskRef.current = item.taskId;
       setCurrentTaskId(item.taskId);
       try {
         await loadCompletedTask(item.taskId);

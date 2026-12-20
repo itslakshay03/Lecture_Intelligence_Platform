@@ -1,4 +1,5 @@
 import React from 'react';
+import { HelpCircle } from 'lucide-react';
 import Badge from '@/components/ui/Badge';
 import QuizOptions from './QuizOptions';
 
@@ -11,14 +12,14 @@ export default function QuestionCard({ question, index, total, selected, onSelec
   return (
     <div className="quiz-card">
       <div className="quiz-card-head">
+        <span className="quiz-card-count">
+          <HelpCircle size={16} aria-hidden="true" /> Question <strong>{index + 1}</strong> of {total}
+        </span>
         {question.topic ? (
           <Badge variant="indigo" size="sm">{question.topic}</Badge>
         ) : (
           <span />
         )}
-        <span className="quiz-card-count">
-          Question {index + 1} of {total}
-        </span>
       </div>
 
       <h2 id={headingId} className="quiz-question">

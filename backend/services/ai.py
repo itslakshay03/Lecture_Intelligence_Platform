@@ -20,10 +20,10 @@ MAX_TOTAL_FALLBACK_ATTEMPTS = 3
 
 # Fallback sequence across actual supported model names (ordered by speed and reliability)
 FALLBACK_MODELS = [
+    "gemini-flash-lite-latest",
     "gemini-3.6-flash",
     "gemini-3.5-flash",
     "gemini-flash-latest",
-    "gemini-flash-lite-latest",
     "gemini-pro-latest"
 ]
 
@@ -75,7 +75,14 @@ def _generate_with_retry(model, prompt: str, timeout: float = DEFAULT_GEMINI_TIM
     except Exception as e:
         raise e
 
-def _generate_with_fallback(prompt: str, metadata: dict | None = None) -> str:
+def _generate_with_fallback(
+    prompt: str,
+    metadata: dict | None = None,
+    *,
+    model_names: list[str] | None = None,
+    timeout: float = DEFAULT_GEMINI_TIMEOUT,
+    operation_label: str = "AI NOTES GENERATION",
+) -> str:
     """
     Iterates through supported combinations of (model_name × api_key) with a 30s timeout per attempt.
     Capped at MAX_TOTAL_FALLBACK_ATTEMPTS (5 attempts max) to prevent long worker hangs.
@@ -89,7 +96,7 @@ def _generate_with_fallback(prompt: str, metadata: dict | None = None) -> str:
     last_exception = None
     attempt_count = 0
 
-    for model_name in FALLBACK_MODELS:
+    for model_name in (model_names or FALLBACK_MODELS):
         for api_key in api_keys:
             attempt_count += 1
             if attempt_count > MAX_TOTAL_FALLBACK_ATTEMPTS:
@@ -98,33 +105,33 @@ def _generate_with_fallback(prompt: str, metadata: dict | None = None) -> str:
 
             key_label = f"key#{api_keys.index(api_key)+1}"
             try:
-                logger.info(f"AI NOTES GENERATION START: Attempt {attempt_count}/{MAX_TOTAL_FALLBACK_ATTEMPTS} with model '{model_name}' ({key_label})...")
+                logger.info(f"{operation_label} START: Attempt {attempt_count}/{MAX_TOTAL_FALLBACK_ATTEMPTS} with model '{model_name}' ({key_label})...")
                 model = _get_model(api_key, model_name)
-                response = _generate_with_retry(model, prompt, timeout=DEFAULT_GEMINI_TIMEOUT)
+                response = _generate_with_retry(model, prompt, timeout=timeout)
 
                 try:
                     text_content = response.text
                 except Exception as text_err:
                     logger.warning(
-                        f"AI NOTES GENERATION INVALID TEXT: Model '{model_name}' ({key_label}): {text_err}"
+                        f"{operation_label} INVALID TEXT: Model '{model_name}' ({key_label}): {text_err}"
                     )
                     last_exception = text_err
                     continue
 
                 if not text_content:
                     logger.warning(
-                        f"AI NOTES GENERATION EMPTY RESPONSE: Model '{model_name}' ({key_label}). Trying next..."
+                        f"{operation_label} EMPTY RESPONSE: Model '{model_name}' ({key_label}). Trying next..."
                     )
                     continue
 
-                logger.info(f"AI NOTES GENERATION SUCCESS: Model '{model_name}' ({key_label}).")
+                logger.info(f"{operation_label} SUCCESS: Model '{model_name}' ({key_label}).")
                 if metadata is not None:
                     metadata["model_name_used"] = model_name
                 return text_content
 
             except (DeadlineExceeded, ResourceExhausted, ValueError, GoogleAPIError, Exception) as e:
                 logger.warning(
-                    f"AI NOTES GENERATION TIMEOUT/ERROR ({type(e).__name__}): Model '{model_name}' ({key_label}): {e}. Retrying fallback..."
+                    f"{operation_label} TIMEOUT/ERROR ({type(e).__name__}): Model '{model_name}' ({key_label}): {e}. Retrying fallback..."
                 )
                 last_exception = e
                 continue
@@ -152,6 +159,176 @@ def _extract_json_block(raw_text: str) -> dict:
             except json.JSONDecodeError as e:
                 logger.error(f"Regex fallback JSON extraction failed: {e}")
         raise
+
+
+def _extract_json_array(raw_text: str) -> list:
+    """Extracts a JSON array from a model response without accepting prose."""
+    cleaned = raw_text.replace("```json", "").replace("```", "").strip()
+    try:
+        value = json.loads(cleaned)
+    except json.JSONDecodeError:
+        match = re.search(r"(\[.*\])", raw_text, re.DOTALL)
+        if not match:
+            raise
+        value = json.loads(match.group(1).strip())
+    if not isinstance(value, list):
+        raise ValueError("Translation response must be a JSON array.")
+    return value
+
+
+def _coalesce_caption_segments(segments: list[dict], max_span_seconds: float = 18.0) -> list[dict]:
+    """Combines short captions into translation-sized, timestamped groups."""
+    groups = []
+    current = None
+    for segment in segments:
+        text = str(segment.get("text") or "").strip()
+        if not text:
+            continue
+        start = float(segment.get("start_seconds") or 0.0)
+        end = float(segment.get("end_seconds") or (start + float(segment.get("duration_seconds") or 0.0)))
+        if current is None:
+            current = {"start_seconds": start, "end_seconds": end, "parts": [text]}
+            continue
+        projected_span = max(end, current["end_seconds"]) - current["start_seconds"]
+        projected_chars = sum(len(part) for part in current["parts"]) + len(text)
+        if projected_span <= max_span_seconds and projected_chars <= 900:
+            current["parts"].append(text)
+            current["end_seconds"] = max(end, current["end_seconds"])
+        else:
+            groups.append(current)
+            current = {"start_seconds": start, "end_seconds": end, "parts": [text]}
+    if current is not None:
+        groups.append(current)
+    return groups
+
+
+def translate_transcript_segments_to_english(segments: list[dict]) -> list[dict]:
+    """Translates non-English captions while preserving grounded time ranges.
+
+    Captions are coalesced into short chronological groups, then translated in
+    bounded JSON batches. Every input ID must be returned; otherwise the batch
+    fails instead of silently attaching text to the wrong timestamp.
+    """
+    groups = _coalesce_caption_segments(segments)
+    translated_segments = []
+    batch = []
+    batch_chars = 0
+
+    def flush(items: list[dict], retry_depth: int = 0) -> None:
+        if not items:
+            return
+        payload = [
+            {"id": item["id"], "text": " ".join(item["parts"])}
+            for item in items
+        ]
+        prompt = (
+            "Translate every caption below into clear, natural English. "
+            "Do not summarize, omit, merge, explain, or add information. "
+            "Use Latin-script English characters only: translate or transliterate every "
+            "Hindi/Devanagari word, including names and technical terms. "
+            "Return ONLY a valid JSON array with exactly the same integer id values "
+            "and one translated text string per id, in the same order.\n\n"
+            + json.dumps(payload, ensure_ascii=False)
+        )
+        try:
+            raw = _generate_with_fallback(
+                prompt,
+                model_names=[
+                    "gemini-flash-lite-latest",
+                    "gemini-3.5-flash",
+                    "gemini-3.6-flash",
+                ],
+                timeout=90.0,
+                operation_label="TRANSCRIPT TRANSLATION",
+            )
+            parsed = _extract_json_array(raw)
+        except Exception as exc:
+            # Long caption batches occasionally produce truncated/malformed JSON.
+            # Retrying the exact same large payload is unreliable, so recursively
+            # reduce it until every timestamped group can be parsed safely.
+            if len(items) == 1 and retry_depth >= 2:
+                raise ValueError(
+                    f"AI translation returned invalid JSON for caption group {items[0]['id']}."
+                ) from exc
+            if len(items) == 1:
+                logger.warning(
+                    "Invalid translation JSON for caption ID %s; retrying (%s).",
+                    items[0]["id"],
+                    exc,
+                )
+                flush(items, retry_depth + 1)
+                return
+            midpoint = len(items) // 2
+            logger.warning(
+                "Invalid translation JSON; retrying as two smaller batches (%s + %s): %s",
+                midpoint,
+                len(items) - midpoint,
+                exc,
+            )
+            flush(items[:midpoint], retry_depth + 1)
+            flush(items[midpoint:], retry_depth + 1)
+            return
+        by_id = {}
+        for translated_item in parsed:
+            if not isinstance(translated_item, dict):
+                continue
+            try:
+                translated_id = int(translated_item.get("id"))
+            except (TypeError, ValueError):
+                continue
+            by_id[translated_id] = str(translated_item.get("text") or "").strip()
+        expected_ids = [item["id"] for item in items]
+        invalid_ids = [
+            item_id
+            for item_id in expected_ids
+            if not by_id.get(item_id)
+            or any("\u0900" <= char <= "\u097f" for char in by_id.get(item_id, ""))
+        ]
+        if invalid_ids:
+            if len(items) == 1 and retry_depth >= 2:
+                raise ValueError(
+                    f"AI translation could not produce English-only caption group {expected_ids[0]}."
+                )
+            if len(items) == 1:
+                logger.warning(
+                    "Translation retained non-English text for ID %s; retrying.",
+                    expected_ids[0],
+                )
+                flush(items, retry_depth + 1)
+                return
+            midpoint = len(items) // 2
+            logger.warning(
+                "Translation batch omitted or retained non-English IDs; retrying as two smaller batches (%s + %s).",
+                midpoint,
+                len(items) - midpoint,
+            )
+            flush(items[:midpoint], retry_depth + 1)
+            flush(items[midpoint:], retry_depth + 1)
+            return
+        for item in items:
+            start = item["start_seconds"]
+            end = max(item["end_seconds"], start)
+            translated_segments.append({
+                "start_seconds": start,
+                "duration_seconds": end - start,
+                "end_seconds": end,
+                "text": by_id[item["id"]],
+            })
+
+    for index, group in enumerate(groups):
+        item = {**group, "id": index}
+        item_chars = sum(len(part) for part in group["parts"])
+        if batch and (batch_chars + item_chars > 5000 or len(batch) >= 28):
+            flush(batch)
+            batch = []
+            batch_chars = 0
+        batch.append(item)
+        batch_chars += item_chars
+    flush(batch)
+
+    if not translated_segments:
+        raise ValueError("English caption translation returned no usable segments.")
+    return translated_segments
 
 def _clean_transcript_filler(text: str) -> str:
     """
@@ -185,122 +362,37 @@ def _generate_offline_notes(transcript_text: str, target_pages: str) -> str:
     if not sentences:
         return "# 📘 Lecture Study Notes\n\nNo detailed transcript text available to format."
 
-    lower_text = clean_text.lower()
-    is_process_thread = "process" in lower_text and "thread" in lower_text
-    is_dbms = "dbms" in lower_text or "database" in lower_text or "file system" in lower_text
-    is_algo = "algorithm" in lower_text or "dijkstra" in lower_text or "sort" in lower_text or "search" in lower_text
+    # Never select canned notes from a keyword appearing anywhere in a long
+    # transcript. That previously turned a Cloud Computing lecture into DBMS
+    # notes merely because it mentioned databases and file systems once.
+    # Offline output is now extractive: every displayed fact comes from this
+    # request's transcript.
+    title_sent = sentences[0]
+    clean_title = re.sub(r"(?i)^(in this|today|we will|so|now)\s*", "", title_sent).strip()
+    doc_lines = [
+        f"# 📘 {clean_title[:72].capitalize()}",
+        "",
+        "### 📌 Overview",
+        f"This study guide is extracted from the lecture transcript beginning with: **{clean_title[:180]}**.",
+        "",
+        "---",
+        "",
+    ]
 
-    doc_lines = []
-    
-    if is_process_thread:
-        doc_lines.extend([
-            "# 📘 Process vs Thread",
-            "",
-            "### 📌 Overview",
-            "This lecture explains **processes and threads** — how they use memory differently, how child processes are created with `fork()`, and why threads are much more lightweight.",
-            "",
-            "---",
-            "",
-            "## ⚙️ Process vs Thread",
-            "",
-            "A **process** is a program that is currently executing in memory. It is considered a **heavyweight task** because the operating system allocates dedicated resources to it, including its own data, code, stack, and registers.",
-            "",
-            "In contrast, a **thread** is a **lightweight unit of execution** inside a process. Multiple threads created within the same process share the process's code and data memory, while maintaining their own private stack and registers.",
-            "",
-            "### 🔄 Child Process & Resource Allocation",
-            "When a new child process is created (for example using the `fork()` system call), the operating system creates a separate process with its own unique **Process ID (PID)** and a separate copy of memory resources.",
-            "",
-            "Because creating a new process requires duplicating memory and resources, it incurs higher overhead than creating a thread.",
-            "",
-            "### 📊 Comparison: Process vs Thread",
-            "",
-            "| Feature | Process | Thread |",
-            "| :--- | :--- | :--- |",
-            "| **Execution Weight** | Heavyweight task | Lightweight unit |",
-            "| **Code & Data Memory** | Dedicated copy per process | Shared among threads |",
-            "| **Stack & Registers** | Private per process | Private per thread |",
-            "| **Creation Overhead** | Higher (duplicates memory) | Lower (shares memory) |",
-            "| **OS Management** | Independent process | Unit inside process |",
-            "",
-            "### 🖼️ Memory Model: Process vs Threads",
-            "```mermaid",
-            "graph TD",
-            "    subgraph Process [Process Memory Space]",
-            "        Shared[Shared Code & Data Segment]",
-            "        subgraph Threads [Execution Threads]",
-            "            T1[Thread 1: Stack & Registers]",
-            "            T2[Thread 2: Stack & Registers]",
-            "        end",
-            "        Shared --> T1",
-            "        Shared --> T2",
-            "    end",
-            "```"
-        ])
-    elif is_dbms:
-        doc_lines.extend([
-            "# 📘 Database Management Systems (DBMS)",
-            "",
-            "### 📌 Overview",
-            "This lecture covers **DBMS Architecture**, comparing traditional File Processing Systems against Database Management Systems, key data independence principles, and structural database components.",
-            "",
-            "---",
-            "",
-            "## ⚙️ File System vs DBMS",
-            "",
-            "A traditional **File System** stores data in individual files with high redundancy, data inconsistency, and complex file access logic written inside application code.",
-            "",
-            "A **DBMS (Database Management System)** provides a centralized software system to create, manage, and query structured databases with ACID compliance, concurrent user access, and data security.",
-            "",
-            "### 📊 Comparison: File System vs DBMS",
-            "",
-            "| Feature | File System | DBMS |",
-            "| :--- | :--- | :--- |",
-            "| **Data Redundancy** | High duplication | Minimized / Controlled |",
-            "| **Data Inconsistency** | High risk | Prevented via constraints |",
-            "| **Concurrent Access** | Difficult / File locking | Native multi-user control |",
-            "| **Security & Backup** | Manual per file | Centralized security & recovery |",
-            "",
-            "### 🏗️ 3-Schema Architecture",
-            "```mermaid",
-            "graph TD",
-            "    External[External / View Level]",
-            "    Conceptual[Conceptual / Logical Level]",
-            "    Internal[Internal / Physical Level]",
-            "    External --> Conceptual",
-            "    Conceptual --> Internal",
-            "```"
-        ])
-    else:
-        # Dynamic extraction of topic sentences into clean ChatGPT-style notes
-        title_sent = sentences[0]
-        # Clean title sent from filler
-        clean_title = re.sub(r"(?i)^(in this|today|we will|so|now)\s*", "", title_sent).strip()
-        doc_lines.extend([
-            f"# 📘 {clean_title[:55].capitalize()}",
-            "",
-            "### 📌 Overview",
-            f"This study guide presents the core concepts taught in the lecture: **{clean_title}**.",
-            "",
-            "---",
-            ""
-        ])
-        
-        # Group sentences into distinct technical subtopics
-        section_count = min(4, max(2, len(sentences) // 4))
-        chunk_size = max(1, len(sentences) // section_count)
-        
-        for s_idx in range(section_count):
-            chunk = sentences[s_idx * chunk_size : (s_idx + 1) * chunk_size]
-            if chunk:
-                head_text = re.sub(r"(?i)^(so|now|and|in|the)\s*", "", chunk[0]).strip()
-                sec_title = head_text[:45].capitalize()
-                doc_lines.append(f"## ⚙️ {sec_title}")
-                doc_lines.append("")
-                for sent in chunk[:4]:
-                    clean_s = sent.strip()
-                    if clean_s:
-                        doc_lines.append(f"- **Key Fact**: {clean_s}.")
-                doc_lines.append("")
+    section_count = min(8, max(2, len(sentences) // 12))
+    chunk_size = max(1, len(sentences) // section_count)
+    for section_index in range(section_count):
+        chunk = sentences[section_index * chunk_size:(section_index + 1) * chunk_size]
+        if not chunk:
+            continue
+        # Sample within each chronological chunk so long lectures remain
+        # represented from beginning to end without importing outside facts.
+        sample_step = max(1, len(chunk) // 6)
+        sampled = chunk[::sample_step][:6]
+        heading = re.sub(r"(?i)^(so|now|and|in|the)\s*", "", sampled[0]).strip()
+        doc_lines.extend([f"## ⚙️ {heading[:60].capitalize()}", ""])
+        doc_lines.extend(f"- **Key Fact**: {sentence}." for sentence in sampled)
+        doc_lines.append("")
 
     return "\n".join(doc_lines)
 
@@ -427,3 +519,78 @@ def generate_notes(transcript_text: str, target_pages: str, metadata: dict | Non
             metadata["generation_method"] = "offline_fallback"
             metadata["model_name_used"] = None
         return _validate_generated_notes(_generate_offline_notes(transcript_text, target_pages))
+
+
+def align_topics_to_transcript(topics: list[dict], transcript_segments: list[dict]) -> list[dict]:
+    """Semantically aligns unmatched topic titles to exact caption boundaries.
+
+    The model may select only timestamps that are visibly present in the
+    supplied caption windows.  The caller additionally snaps every result to
+    the canonical provider segments before persisting it.
+    """
+    if not topics or not transcript_segments:
+        return []
+
+    topic_payload = [
+        {
+            "topic_index": item.get("topic_index"),
+            "title": item.get("title", ""),
+            "key_points": item.get("key_points", [])[:3],
+        }
+        for item in topics
+    ]
+    cue_lines = []
+    for segment in transcript_segments:
+        start = segment.get("start_seconds")
+        text = " ".join(str(segment.get("text") or "").split())
+        if start is None or not text:
+            continue
+        cue_lines.append(f"[{float(start):.3f}] {text}")
+
+    transcript_payload = "\n".join(cue_lines)
+    if len(transcript_payload) > 110000:
+        # Evenly sample real cues for very long lectures. No synthetic time is
+        # introduced; every remaining timestamp is still a provider boundary.
+        stride = max(1, len(cue_lines) // 1800)
+        transcript_payload = "\n".join(cue_lines[::stride])[:110000]
+
+    prompt = f"""You align lecture topic headings to a timestamped caption transcript.
+Return strict JSON only in this form:
+{{"alignments":[{{"topic_index":0,"start_seconds":12.345}}]}}
+
+Rules:
+- start_seconds MUST be copied exactly from a timestamp in square brackets below.
+- Choose the first caption where that topic actually begins, not where it is merely mentioned.
+- Use topic meaning, so captions and headings may be in different languages.
+- Do not estimate, interpolate, evenly space, reorder, or invent timestamps.
+- Omit a topic when the transcript does not provide enough evidence.
+
+TOPICS:
+{json.dumps(topic_payload, ensure_ascii=False)}
+
+TIMESTAMPED CAPTIONS:
+{transcript_payload}
+"""
+    try:
+        data = _extract_json_block(_generate_with_fallback(prompt))
+    except Exception as exc:
+        logger.warning("Topic timestamp alignment unavailable: %s", exc)
+        return []
+
+    allowed = {
+        round(float(segment["start_seconds"]), 3)
+        for segment in transcript_segments
+        if segment.get("start_seconds") is not None
+    }
+    results = []
+    for item in data.get("alignments", []) if isinstance(data, dict) else []:
+        if not isinstance(item, dict):
+            continue
+        try:
+            topic_index = int(item.get("topic_index"))
+            seconds = round(float(item.get("start_seconds")), 3)
+        except (TypeError, ValueError):
+            continue
+        if seconds in allowed:
+            results.append({"topic_index": topic_index, "start_seconds": seconds})
+    return results

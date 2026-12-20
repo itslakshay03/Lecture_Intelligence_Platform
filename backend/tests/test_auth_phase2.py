@@ -165,21 +165,24 @@ def test_logout_endpoint():
 # 2. /lectures Route & Tenant Isolation Testing
 # =====================================================================
 
-def test_lectures_authenticated_returns_user_tasks():
-    """Test 11: Authenticated /lectures returns user's tasks."""
+def test_lectures_authenticated_returns_only_ready_study_packs(monkeypatch, tmp_path):
+    """Test 11: Library excludes pending jobs and incomplete cache rows."""
+    import main
+    monkeypatch.setattr(main, "OUTPUT_DIR", tmp_path)
     user, _, headers = create_test_user_and_token(name="Lectures User")
     tid1 = str(uuid.uuid4())
     tid2 = str(uuid.uuid4())
-    create_task(tid1, status="completed", url="https://youtube.com/watch?v=v1", user_id=user["id"], title="Lecture 1")
+    create_task(tid1, status="completed", url="https://youtube.com/watch?v=v1", user_id=user["id"], title="Lecture 1", video_id="v1")
     create_task(tid2, status="pending", url="https://youtube.com/watch?v=v2", user_id=user["id"], title="Lecture 2")
+    (tmp_path / "v1.json").write_text("{}", encoding="utf-8")
 
     res = client.get("/lectures", headers=headers)
     assert res.status_code == 200
     data = res.json()
-    assert data["count"] >= 2
+    assert data["count"] == 1
     task_ids = [l["task_id"] for l in data["lectures"]]
     assert tid1 in task_ids
-    assert tid2 in task_ids
+    assert tid2 not in task_ids
 
 
 def test_lectures_unauthenticated_rejected():
@@ -188,15 +191,19 @@ def test_lectures_unauthenticated_rejected():
     assert res.status_code in (401, 403)
 
 
-def test_lectures_tenant_isolation():
+def test_lectures_tenant_isolation(monkeypatch, tmp_path):
     """Test 13: User A cannot see User B's lectures."""
+    import main
+    monkeypatch.setattr(main, "OUTPUT_DIR", tmp_path)
     user_a, _, headers_a = create_test_user_and_token(name="User A")
     user_b, _, headers_b = create_test_user_and_token(name="User B")
 
     tid_a = str(uuid.uuid4())
     tid_b = str(uuid.uuid4())
-    create_task(tid_a, status="completed", url="https://youtube.com/watch?v=a", user_id=user_a["id"], title="Lecture A")
-    create_task(tid_b, status="completed", url="https://youtube.com/watch?v=b", user_id=user_b["id"], title="Lecture B")
+    create_task(tid_a, status="completed", url="https://youtube.com/watch?v=a", user_id=user_a["id"], title="Lecture A", video_id="a")
+    create_task(tid_b, status="completed", url="https://youtube.com/watch?v=b", user_id=user_b["id"], title="Lecture B", video_id="b")
+    (tmp_path / "a.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "b.json").write_text("{}", encoding="utf-8")
 
     res_a = client.get("/lectures", headers=headers_a).json()
     res_b = client.get("/lectures", headers=headers_b).json()

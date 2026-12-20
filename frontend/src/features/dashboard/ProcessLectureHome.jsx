@@ -19,8 +19,8 @@ export default function ProcessLectureHome({ onSubmitUrl, isLoading }) {
     >
       <PageHeader
         badgeText="Lecture Intelligence"
-        title="Process a lecture"
-        description="Paste a YouTube lecture URL and LectraAI generates a complete study pack — notes, quiz, flashcards, a revision plan and interview questions."
+        title="New Lecture"
+        description="Paste a YouTube lecture URL and LectraAI generates a complete study pack — notes, quiz, flashcards, a revision plan and important questions."
       />
       <LectureInput onSubmit={onSubmitUrl} isLoading={isLoading} />
     </div>

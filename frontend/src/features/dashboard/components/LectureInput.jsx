@@ -30,7 +30,7 @@ function isLikelyYoutubeUrl(value) {
   );
 }
 
-const LectureInput = forwardRef(function LectureInput({ onSubmit, isLoading }, ref) {
+const LectureInput = forwardRef(function LectureInput({ onSubmit, isLoading, compact = false }, ref) {
   const [url, setUrl] = useState('');
   const [forceRefresh, setForceRefresh] = useState(false);
   const [error, setError] = useState('');
@@ -63,6 +63,50 @@ const LectureInput = forwardRef(function LectureInput({ onSubmit, isLoading }, r
     inputRef.current?.focus();
   };
 
+  if (compact) {
+    return (
+      <form className="dash-hero-form" onSubmit={handleSubmit} noValidate>
+        <div className="dash-hero-input-wrap">
+          <Video size={18} aria-hidden="true" />
+          <input
+            id={inputId}
+            ref={inputRef}
+            type="url"
+            inputMode="url"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="Paste a YouTube lecture URL"
+            value={url}
+            onChange={(event) => {
+              setUrl(event.target.value);
+              if (error) setError('');
+            }}
+            disabled={isLoading}
+            aria-label="YouTube lecture URL"
+            aria-invalid={Boolean(error)}
+            aria-describedby={error ? `${inputId}-error` : undefined}
+          />
+        </div>
+        <Button
+          type="submit"
+          variant="primary"
+          size="md"
+          icon={Sparkles}
+          isLoading={isLoading}
+          disabled={!url.trim() || isLoading}
+          className="dash-hero-submit"
+        >
+          {isLoading ? 'Starting…' : 'Generate Study Pack'}
+        </Button>
+        {error && (
+          <span className="dash-hero-form-error" id={`${inputId}-error`} role="alert">
+            {error}
+          </span>
+        )}
+      </form>
+    );
+  }
+
   return (
     <Card
       style={{
@@ -74,7 +118,7 @@ const LectureInput = forwardRef(function LectureInput({ onSubmit, isLoading }, r
         <form onSubmit={handleSubmit} noValidate style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
             <label htmlFor={inputId} style={{ fontSize: '1rem', fontWeight: 800, color: 'var(--text-main)' }}>
-              Process a lecture
+              Generate a Study Pack
             </label>
             <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
               Paste a YouTube lecture URL to generate its full study pack.

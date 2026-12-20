@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowRight, PlayCircle, Sparkles } from 'lucide-react';
+import { ArrowRight, PlayCircle, Sparkles, CheckCircle2 } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import Badge from '@/components/ui/Badge';
 import { youtubeThumb, formatWhen } from '../lib/recentLectures';
@@ -19,7 +19,7 @@ export default function ContinueLearningCard({ recentLectures = [], isLoading = 
     return (
       <section className="dash-card dash-continue" style={{ opacity: 0.7 }}>
         <div className="dash-card-head">
-          <h2 className="dash-card-title">Continue Learning</h2>
+          <h2 className="dash-card-title">Continue Studying</h2>
         </div>
         <div className="dash-continue-body">
           <div className="dash-continue-thumb" style={{ background: 'var(--border-color)', borderRadius: '6px' }} />
@@ -36,12 +36,10 @@ export default function ContinueLearningCard({ recentLectures = [], isLoading = 
   return (
     <section className="dash-card dash-continue">
       <div className="dash-card-head">
-        <h2 className="dash-card-title">Continue Learning</h2>
-        {lecture && (
-          <Button variant="ghost" size="sm" icon={ArrowRight} iconPosition="right" onClick={() => navigate('/library')}>
-            View All
-          </Button>
-        )}
+        <div>
+          <h2 className="dash-card-title">Continue Studying</h2>
+          <p className="dash-card-subtitle">Pick up where you left off.</p>
+        </div>
       </div>
 
       {!lecture ? (
@@ -70,9 +68,10 @@ export default function ContinueLearningCard({ recentLectures = [], isLoading = 
               <Badge variant="success" size="sm">Completed</Badge>
             </div>
             <h3 className="dash-continue-lecture-title lai-line-clamp-2">
-              {lecture.title || 'Lecture study guide'}
+              {lecture.title || 'Untitled Study Pack'}
             </h3>
-            <span className="dash-continue-when">Last processed {formatWhen(lecture)}</span>
+            <span className="dash-continue-when">Last studied {formatWhen(lecture)}</span>
+            <span className="dash-continue-ready"><CheckCircle2 size={13} /> Study pack ready</span>
 
             <Button
               variant="primary"
@@ -82,7 +81,7 @@ export default function ContinueLearningCard({ recentLectures = [], isLoading = 
               onClick={() => onOpen(lecture)}
               style={{ alignSelf: 'flex-start', marginTop: '0.4rem' }}
             >
-              Resume
+              Continue Studying
             </Button>
           </div>
         </div>
@@ -96,7 +95,7 @@ export default function ContinueLearningCard({ recentLectures = [], isLoading = 
           onClick={() => navigate('/process')}
           style={{ alignSelf: 'flex-start' }}
         >
-          Process a lecture
+          Add Your First Lecture
         </Button>
       )}
     </section>

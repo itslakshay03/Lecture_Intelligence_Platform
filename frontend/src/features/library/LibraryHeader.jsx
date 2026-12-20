@@ -8,14 +8,14 @@ export default function LibraryHeader({ total, onProcessNew }) {
       <div style={{ minWidth: 0 }}>
         <h1 className="lib-title">
           <Library size={18} style={{ color: 'var(--accent-primary)' }} />
-          Lecture library
+          Your Study Packs
         </h1>
         <p className="lib-subtitle">
-          {total} lecture{total === 1 ? '' : 's'} you’ve processed, stored on this device.
+          {total} study pack{total === 1 ? '' : 's'} ready to reopen and continue.
         </p>
       </div>
       <Button variant="primary" size="sm" icon={Sparkles} onClick={onProcessNew}>
-        Process a lecture
+        New Lecture
       </Button>
     </header>
   );

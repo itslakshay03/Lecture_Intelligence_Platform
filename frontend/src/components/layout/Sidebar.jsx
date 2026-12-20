@@ -1,9 +1,10 @@
 import React from 'react';
-import { NavLink, useNavigate } from 'react-router-dom';
+import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { GraduationCap, X, Sun, Moon, LogOut } from 'lucide-react';
-import { PRIMARY_NAV, STUDY_TOOL_NAV, UTILITY_NAV } from './navConfig';
+import { PRIMARY_NAV, NEW_LECTURE_NAV, STUDY_TOOLS_NAV, UTILITY_NAV } from './navConfig';
 import { useTheme } from '@/theme/ThemeProvider';
 import { useAuth } from '@/features/auth/AuthContext';
+import { useLectures } from '@/features/lecture/LectureContext';
 import { openStudyTool } from '@/features/dashboard/lib/openStudyTool';
 
 const SIDEBAR_BG = 'var(--bg-sidebar)';
@@ -66,14 +67,16 @@ function NavItem({ item, onNavigate }) {
 }
 
 /** Study-tool shortcut row — not a route, see openStudyTool. */
-function StudyToolItem({ item, onNavigate }) {
+function StudyToolItem({ item, lectures, onNavigate }) {
   const navigate = useNavigate();
+  const location = useLocation();
   const Icon = item.icon;
+  const isActive = location.pathname.startsWith(item.to);
   return (
     <button
       type="button"
       onClick={() => {
-        openStudyTool(navigate, item.tab);
+        openStudyTool(navigate, item.tab, lectures);
         onNavigate?.();
       }}
       style={{
@@ -84,10 +87,10 @@ function StudyToolItem({ item, onNavigate }) {
         padding: '0.55rem 0.75rem',
         borderRadius: 'var(--radius-md)',
         border: 'none',
-        background: 'transparent',
+        background: isActive ? 'var(--bg-sidebar-active)' : 'transparent',
         fontSize: '0.875rem',
-        fontWeight: 500,
-        color: '#94a3b8',
+        fontWeight: isActive ? 700 : 500,
+        color: isActive ? '#ffffff' : '#94a3b8',
         cursor: 'pointer',
         transition: 'background-color var(--transition-fast), color var(--transition-fast)',
       }}
@@ -96,8 +99,8 @@ function StudyToolItem({ item, onNavigate }) {
         e.currentTarget.style.color = '#e2e8f0';
       }}
       onMouseLeave={(e) => {
-        e.currentTarget.style.backgroundColor = 'transparent';
-        e.currentTarget.style.color = '#94a3b8';
+        e.currentTarget.style.backgroundColor = isActive ? 'var(--bg-sidebar-active)' : 'transparent';
+        e.currentTarget.style.color = isActive ? '#ffffff' : '#94a3b8';
       }}
     >
       <span
@@ -109,6 +112,7 @@ function StudyToolItem({ item, onNavigate }) {
           height: 28,
           flexShrink: 0,
           borderRadius: 'var(--radius-sm)',
+          backgroundColor: isActive ? 'rgba(255,255,255,0.16)' : 'transparent',
         }}
       >
         <Icon size={16} />
@@ -182,6 +186,7 @@ function SectionHeading({ children, first = false }) {
 export default function Sidebar({ onNavigate, onClose, showClose = false }) {
   const navigate = useNavigate();
   const { user, logout } = useAuth();
+  const { lectures } = useLectures();
 
   const userName = user?.name || 'Student Account';
   const userInitial = (userName[0] || 'S').toUpperCase();
@@ -267,14 +272,12 @@ export default function Sidebar({ onNavigate, onClose, showClose = false }) {
         className="lai-no-scrollbar"
         style={{ flex: 1, overflowY: 'auto', padding: '0.9rem 0.7rem', display: 'flex', flexDirection: 'column', gap: '0.2rem' }}
       >
-        {PRIMARY_NAV.map((item) => (
+        {[PRIMARY_NAV[0], NEW_LECTURE_NAV, PRIMARY_NAV[1]].map((item) => (
           <NavItem key={item.id} item={item} onNavigate={onNavigate} />
         ))}
 
-        <SectionHeading>Study Pack</SectionHeading>
-        {STUDY_TOOL_NAV.map((item) => (
-          <StudyToolItem key={item.id} item={item} onNavigate={onNavigate} />
-        ))}
+        <SectionHeading>Learning</SectionHeading>
+        <StudyToolItem item={STUDY_TOOLS_NAV} lectures={lectures} onNavigate={onNavigate} />
 
         <div style={{ marginTop: '0.3rem' }}>
           <ThemeToggle />

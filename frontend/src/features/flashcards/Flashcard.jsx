@@ -1,5 +1,5 @@
 import React from 'react';
-import { RotateCw, HelpCircle, Lightbulb } from 'lucide-react';
+import { BookOpen, HelpCircle, Lightbulb } from 'lucide-react';
 
 /**
  * A single flip card. Click / Enter / Space flips it. Both faces are in the
@@ -32,18 +32,16 @@ export default function Flashcard({ card, index, total, flipped, onFlip, mark })
           <div className="fc-face fc-front" aria-hidden={flipped}>
             <div className="fc-face-head">
               <span className="fc-face-label">
-                <HelpCircle size={13} /> Question
+                <HelpCircle size={14} /> Question {index + 1} of {total}
               </span>
-              <span className="fc-face-count">
-                {index + 1} / {total}
+              {card.topic && <span className="fc-topic-badge"><BookOpen size={14} /> Topic: {card.topic}</span>}
+              <span className="fc-face-count" aria-label={mark ? `Marked ${mark}` : undefined}>
                 {mark && <span className={`fc-mark-dot fc-mark-dot--${mark}`} aria-hidden="true" />}
               </span>
             </div>
             <div className="fc-face-body">
+              <span className="fc-question-orb" aria-hidden="true"><HelpCircle size={44} /></span>
               <p className="fc-front-text">{card.front}</p>
-            </div>
-            <div className="fc-face-hint">
-              <RotateCw size={13} /> Click, Enter or Space to reveal
             </div>
           </div>
 
@@ -51,17 +49,13 @@ export default function Flashcard({ card, index, total, flipped, onFlip, mark })
           <div className="fc-face fc-back" aria-hidden={!flipped}>
             <div className="fc-face-head">
               <span className="fc-face-label">
-                <Lightbulb size={13} /> Answer
+                <Lightbulb size={14} /> Answer {index + 1} of {total}
               </span>
-              <span className="fc-face-count">
-                {index + 1} / {total}
-              </span>
+              {card.topic && <span className="fc-topic-badge"><BookOpen size={14} /> Topic: {card.topic}</span>}
             </div>
             <div className="fc-face-body fc-face-body--scroll">
               <p className="fc-back-text">{card.back}</p>
-            </div>
-            <div className="fc-face-hint">
-              <RotateCw size={13} /> Flip back
+              {card.explanation && <p className="fc-card-explanation">{card.explanation}</p>}
             </div>
           </div>
         </div>

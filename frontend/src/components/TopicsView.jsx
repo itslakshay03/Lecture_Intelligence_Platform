@@ -1,115 +1,67 @@
 import React from 'react';
-import { Layers, CheckCircle2, ArrowRight, Clock } from 'lucide-react';
-import MermaidRenderer from './MermaidRenderer';
+import { ArrowRight, FileText, Layers, Play } from 'lucide-react';
+import { formatTimestamp } from '@/lib/timestamps';
+import { stripInternalMarkers } from '@/features/studypack/lib/notes';
 
-export default function TopicsView({ topics, onSelectTopic }) {
+export default function TopicsView({ topics, onViewNotes, onJumpVideo, resolveVideoTimestamp }) {
   if (!topics || topics.length === 0) {
     return (
       <div style={{ padding: '3rem', textAlign: 'center', color: 'var(--text-muted)' }}>
         <Layers size={40} style={{ marginBottom: '1rem' }} />
-        <h3>No specific topic breakdowns available.</h3>
+        <h3>No lecture topics are available.</h3>
       </div>
     );
   }
 
   return (
-    <div style={{ padding: '2rem 2.5rem', overflowY: 'auto', height: '100%' }}>
-      <div style={{ marginBottom: '2rem' }}>
-        <h2 style={{ fontSize: '1.5rem', fontWeight: '800', marginBottom: '0.5rem', color: 'var(--text-main)' }}>
-          Important Lecture Topics
-        </h2>
-        <p style={{ color: 'var(--text-muted)', fontSize: '0.95rem' }}>
-          Extracted technical subtopics and core definitions identified from the lecture transcript.
-        </p>
-      </div>
+    <section className="topics-view" aria-labelledby="topics-view-title">
+      <header className="topics-view-header">
+        <h2 id="topics-view-title">Lecture Topics</h2>
+        <span>{topics.length} topics</span>
+      </header>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '1.5rem' }}>
-        {topics.map((topic, idx) => (
-          <div
-            key={topic.id || idx}
-            style={{
-              backgroundColor: 'var(--bg-card)',
-              border: '1px solid var(--border-color)',
-              borderRadius: '0.75rem',
-              padding: '1.5rem',
-              display: 'flex',
-              flexDirection: 'column',
-              justifyContent: 'space-between',
-              boxShadow: 'var(--shadow-sm)'
-            }}
-          >
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.75rem' }}>
-                <span style={{
-                  fontSize: '0.75rem',
-                  fontWeight: '700',
-                  backgroundColor: 'var(--accent-light)',
-                  color: 'var(--accent-primary)',
-                  padding: '2px 8px',
-                  borderRadius: '4px'
-                }}>
-                  Topic {idx + 1}
-                </span>
+      <ol className="topics-list">
+        {topics.map((topic, index) => {
+          const title = stripInternalMarkers(topic.title) || `Lecture topic ${index + 1}`;
+          const videoTimestamp = resolveVideoTimestamp?.(topic);
+          const canJumpToVideo = Number.isFinite(videoTimestamp);
 
-                {topic.timestamp && (
-                  <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
-                    <Clock size={14} />
-                    {topic.timestamp}
-                  </span>
-                )}
+          return (
+            <li className="topics-list-item" key={topic.id || `${topic.title}-${index}`}>
+              <span className="topics-list-number">Topic {index + 1}</span>
+              <h3>{title}</h3>
+              <div className="topics-list-actions">
+                <button
+                  type="button"
+                  className="topics-list-action topics-list-action-notes"
+                  onClick={() => onViewNotes?.(topic)}
+                  aria-label={`View ${title} in Notes`}
+                  title="View this topic in Notes"
+                >
+                  <FileText size={16} aria-hidden="true" />
+                  <span>View in Notes</span>
+                  <ArrowRight size={16} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className="topics-list-action topics-list-action-video"
+                  onClick={() => onJumpVideo?.(topic)}
+                  aria-label={canJumpToVideo
+                    ? `Jump to ${title} in the video at ${formatTimestamp(videoTimestamp)}`
+                    : `No video timestamp is available for ${title}`}
+                  title={canJumpToVideo
+                    ? `Jump to ${formatTimestamp(videoTimestamp)} in the lecture video`
+                    : 'No grounded video timestamp is available for this topic'}
+                  disabled={!canJumpToVideo}
+                >
+                  <Play size={15} fill="currentColor" aria-hidden="true" />
+                  <span>Jump to Video{canJumpToVideo ? ` · ${formatTimestamp(videoTimestamp)}` : ''}</span>
+                </button>
               </div>
-
-              <h3 style={{ fontSize: '1.15rem', fontWeight: '700', marginBottom: '0.75rem', color: 'var(--text-main)' }}>
-                {topic.title}
-              </h3>
-
-              {topic.key_points && topic.key_points.length > 0 && (
-                <div style={{ marginBottom: '1rem' }}>
-                  <h4 style={{ fontSize: '0.8rem', fontWeight: '700', textTransform: 'uppercase', color: 'var(--text-muted)', marginBottom: '0.5rem' }}>
-                    Key Concepts Covered
-                  </h4>
-                  <ul style={{ listStyle: 'none', padding: 0, display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
-                    {topic.key_points.map((pt, pIdx) => (
-                      <li key={pIdx} style={{ display: 'flex', alignItems: 'flex-start', gap: '0.5rem', fontSize: '0.85rem' }}>
-                        <CheckCircle2 size={15} style={{ color: 'var(--accent-primary)', flexShrink: 0, marginTop: '2px' }} />
-                        <span>{pt}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              {topic.diagram && (
-                <div style={{ marginTop: '0.75rem', marginBottom: '1rem' }}>
-                  <MermaidRenderer code={topic.diagram} />
-                </div>
-              )}
-            </div>
-
-            <button
-              onClick={() => onSelectTopic(topic)}
-              style={{
-                backgroundColor: 'var(--accent-light)',
-                color: 'var(--accent-primary)',
-                border: '1px solid var(--accent-primary)',
-                padding: '0.5rem 1rem',
-                borderRadius: '0.375rem',
-                fontWeight: '600',
-                fontSize: '0.85rem',
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '0.5rem',
-                marginTop: '1rem'
-              }}
-            >
-              <span>View Full Notes</span>
-              <ArrowRight size={15} />
-            </button>
-          </div>
-        ))}
-      </div>
-    </div>
+            </li>
+          );
+        })}
+      </ol>
+    </section>
   );
 }

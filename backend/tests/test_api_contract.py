@@ -86,12 +86,11 @@ def test_youtube_array_body_422(no_background):
     assert r.status_code == 422
 
 
-def test_youtube_empty_url_string_is_accepted_then_fails_async(no_background):
-    # Empty string is a valid *string*, so the request is accepted (202) and the
-    # background worker is responsible for marking it failed.
+def test_youtube_empty_url_string_is_rejected_before_task_creation(no_background):
+    # Resolve a stable lecture identity before creating a processing task.
     r = client.post("/youtube", json={"url": ""})
-    assert r.status_code == 202
-    delete_task(r.json()["task_id"])
+    assert r.status_code == 400
+    assert "cannot be empty" in r.json()["detail"]
 
 
 def test_youtube_extremely_long_url_does_not_crash(no_background):

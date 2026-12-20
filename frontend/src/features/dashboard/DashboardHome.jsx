@@ -3,12 +3,9 @@ import { useNavigate } from 'react-router-dom';
 import { ArrowRight } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import DashboardHero from './components/DashboardHero';
-import LectureInput from './components/LectureInput';
 import ContinueLearningCard from './components/ContinueLearningCard';
-import FeatureShortcutRow from './components/FeatureShortcutRow';
 import ProgressPanel from './components/ProgressPanel';
 import RecentLectures from './components/RecentLectures';
-import MasteryCard from './components/MasteryCard';
 import { fetchDashboardStatsApi, fetchLearningProgressApi } from '@/api/client';
 import { normalizeLecture } from '@/features/lecture/LectureContext';
 import { useAuth } from '@/features/auth/AuthContext';
@@ -129,33 +126,32 @@ export default function DashboardHome({ recentLectures = [], onOpenLecture, onSu
 
   return (
     <div className="dash-root">
-      <DashboardHero />
+      <DashboardHero onSubmit={onSubmitUrl} isLoading={isLoading} />
 
-      <div className="dash-grid-2">
+      <div className="dash-focus-grid">
         <ContinueLearningCard
           recentLectures={recentList}
           isLoading={isLoadingStats}
           onOpen={onOpenLecture}
         />
-        <LectureInput onSubmit={onSubmitUrl} isLoading={isLoading} />
+        <ProgressPanel
+          stats={stats}
+          progress={learningProgress}
+          isLoading={isLoadingStats || isLoadingProgress}
+          error={statsError || progressError}
+          onRetry={() => {
+            handleRetryStats();
+            handleRetryProgress();
+          }}
+        />
       </div>
 
-      <FeatureShortcutRow />
-
-      <div className="dash-grid-3">
-        <section className="dash-card">
-          <h2 className="dash-card-title">Your Progress</h2>
-          <ProgressPanel
-            stats={stats}
-            isLoading={isLoadingStats}
-            error={statsError}
-            onRetry={handleRetryStats}
-          />
-        </section>
-
-        <section className="dash-card">
+      <section className="dash-card dash-recent-section">
           <div className="dash-card-head">
-            <h2 className="dash-card-title">Recent Lectures</h2>
+            <div>
+              <h2 className="dash-card-title">Recent Study Packs</h2>
+              <p className="dash-card-subtitle">Reopen lectures you have recently worked with.</p>
+            </div>
             {hasHistory && (
               <Button variant="ghost" size="sm" icon={ArrowRight} iconPosition="right" onClick={() => navigate('/library')}>
                 View All
@@ -169,15 +165,7 @@ export default function DashboardHome({ recentLectures = [], onOpenLecture, onSu
             onOpen={onOpenLecture}
             onRetry={handleRetryStats}
           />
-        </section>
-
-        <MasteryCard
-          progress={learningProgress}
-          isLoading={isLoadingProgress}
-          error={progressError}
-          onRetry={handleRetryProgress}
-        />
-      </div>
+      </section>
     </div>
   );
 }

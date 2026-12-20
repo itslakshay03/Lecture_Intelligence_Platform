@@ -1,9 +1,10 @@
 import React from 'react';
-import { NavLink, useNavigate } from 'react-router-dom';
-import { GraduationCap, Search, Sun, Moon, ChevronDown, Settings as SettingsIcon, LogOut } from 'lucide-react';
-import { PRIMARY_NAV, STUDY_TOOL_NAV } from './navConfig';
+import { NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { GraduationCap, Sun, Moon, ChevronDown, Settings as SettingsIcon, LogOut, Plus } from 'lucide-react';
+import { PRIMARY_NAV, STUDY_TOOLS_NAV } from './navConfig';
 import { useTheme } from '@/theme/ThemeProvider';
 import { useAuth } from '@/features/auth/AuthContext';
+import { useLectures } from '@/features/lecture/LectureContext';
 import Dropdown from '@/components/ui/Dropdown';
 import { openStudyTool } from '@/features/dashboard/lib/openStudyTool';
 
@@ -15,8 +16,10 @@ import { openStudyTool } from '@/features/dashboard/lib/openStudyTool';
  */
 export default function TopNav() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { isDark, toggleTheme } = useTheme();
   const { user, logout } = useAuth();
+  const { lectures } = useLectures();
 
   const userName = user?.name || 'Student';
   const userInitial = (userName[0] || 'S').toUpperCase();
@@ -70,31 +73,17 @@ export default function TopNav() {
           </NavLink>
         ))}
 
-        <span className="topnav-divider" aria-hidden="true" />
-
-        {STUDY_TOOL_NAV.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            className="topnav-link topnav-link--ghost"
-            onClick={() => openStudyTool(navigate, item.tab)}
-          >
-            <item.icon size={15} />
-            <span>{item.label}</span>
-          </button>
-        ))}
+        <button
+          type="button"
+          className={`topnav-link topnav-link--ghost${location.pathname.startsWith(STUDY_TOOLS_NAV.to) ? ' is-active' : ''}`}
+          onClick={() => openStudyTool(navigate, STUDY_TOOLS_NAV.tab, lectures)}
+        >
+          <STUDY_TOOLS_NAV.icon size={15} />
+          <span>{STUDY_TOOLS_NAV.label}</span>
+        </button>
       </nav>
 
       <div className="topnav-actions">
-        <button
-          type="button"
-          className="topnav-icon-btn"
-          onClick={() => navigate('/search')}
-          aria-label="Search lectures"
-        >
-          <Search size={16} />
-        </button>
-
         <button
           type="button"
           className="topnav-icon-btn"
@@ -102,6 +91,11 @@ export default function TopNav() {
           aria-label="Toggle color theme"
         >
           {isDark ? <Sun size={16} /> : <Moon size={16} />}
+        </button>
+
+        <button type="button" className="topnav-new-lecture" onClick={() => navigate('/process')}>
+          <Plus size={16} />
+          <span>New Lecture</span>
         </button>
 
         <Dropdown

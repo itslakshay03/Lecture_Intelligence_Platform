@@ -7,10 +7,17 @@
 // Leading run of whitespace + any emoji / pictographic character and its
 // components (skin-tone modifiers, variation selectors, ZWJ, keycap).
 const EMOJI_LEAD = /^[\s\p{Extended_Pictographic}\p{Emoji_Component}]+/u;
+const INTERNAL_MARKER = /<\s*!\s*--?\s*lectra-start\s*:\s*[^>\n]*(?:--?>|$)\s*/gi;
+
+/** Removes internal timestamp comments that were never intended as note text. */
+export function stripInternalMarkers(text = '') {
+  return String(text).replace(INTERNAL_MARKER, '').trim();
+}
 
 /** Remove a leading run of emoji / symbols from a heading label. */
 export function stripLeadingEmoji(text = '') {
-  return String(text).replace(EMOJI_LEAD, '').trim() || String(text).trim();
+  const clean = stripInternalMarkers(text);
+  return clean.replace(EMOJI_LEAD, '').trim() || clean;
 }
 
 /** URL-safe slug from arbitrary heading text. */
@@ -62,7 +69,7 @@ export function matchCallout(text = '') {
 export function parseNotes(md) {
   if (!md || !md.trim()) return { title: '', intro: '', sections: [] };
 
-  const text = md.replace(/\r\n/g, '\n');
+  const text = stripInternalMarkers(md).replace(/\r\n/g, '\n');
   const titleMatch = text.match(/^#\s+(.+)$/m);
   const title = titleMatch ? stripLeadingEmoji(titleMatch[1]) : '';
 

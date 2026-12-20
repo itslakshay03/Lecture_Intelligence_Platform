@@ -1,7 +1,10 @@
 import os
 import sys
 import uuid
+import re
 import logging
+import json
+import threading
 from pathlib import Path
 from contextlib import asynccontextmanager
 from typing import List, Dict, Any, Optional
@@ -16,6 +19,48 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s"
 )
 logger = logging.getLogger("main")
+
+_video_lock_guard = threading.Lock()
+_video_locks: Dict[str, threading.Lock] = {}
+
+
+def _video_lock(video_id: str) -> threading.Lock:
+    """Serialize cache publication for the same video, never across videos."""
+    with _video_lock_guard:
+        return _video_locks.setdefault(video_id, threading.Lock())
+
+
+def _atomic_write_json(path: Path, payload: Dict[str, Any], task_id: str) -> None:
+    temporary = path.with_name(f".{path.name}.{task_id}.tmp")
+    try:
+        with open(temporary, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle, indent=2)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
+
+
+def _load_verified_cache(video_id: str, *, require_provenance: bool) -> Optional[Dict[str, Any]]:
+    """Return a complete cache only when its embedded lecture id is valid."""
+    from utils.lecture_identity import validate_study_pack_identity
+
+    json_path = OUTPUT_DIR / f"{video_id}.json"
+    pdf_path = OUTPUT_DIR / f"{video_id}.pdf"
+    if not json_path.exists() or not pdf_path.exists():
+        return None
+    try:
+        with open(json_path, "r", encoding="utf-8") as handle:
+            study_pack = json.load(handle)
+        validate_study_pack_identity(
+            study_pack, video_id, require_provenance=require_provenance
+        )
+        return study_pack
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        logger.warning("Ignoring unsafe cache for video_id=%s: %s", video_id, exc)
+        return None
 
 # Central config variables
 from config import OUTPUT_DIR, BASE_DIR, CORS_ORIGINS
@@ -37,6 +82,8 @@ from services.task_repository import (
     get_user_dashboard_stats,
     record_learning_activity,
     get_user_learning_progress,
+    get_cached_study_pack_title,
+    resolve_task_title,
 )
 from services.auth_service import (
     hash_password,
@@ -133,6 +180,96 @@ class LearningActivityRequest(BaseModel):
     total_count: Optional[int] = None
     metadata: Optional[Dict[str, Any]] = None
 
+
+def repair_study_pack_timestamps(
+    study_pack: Dict[str, Any],
+    video_id: str,
+    transcript_fetcher=None,
+    topic_aligner=None,
+) -> Dict[str, Any]:
+    """Upgrades old study packs using real caption boundaries.
+
+    Existing notes and study tools are preserved. Caption data is fetched only
+    when the cached pack predates transcript segment storage.
+    """
+    from utils.study_pack import (
+        apply_topic_timestamp_alignment,
+        enrich_study_pack_metadata,
+        rebuild_study_pack_content_map,
+    )
+    from utils.timestamps import normalize_transcript_segments
+    from utils.lecture_identity import validate_study_pack_identity
+
+    # Never attach transcript B to notes A during metadata/timestamp repair.
+    validate_study_pack_identity(study_pack, video_id)
+
+    duration = float(study_pack.get("video_duration") or 0)
+    segments = normalize_transcript_segments(
+        study_pack.get("transcript_segments") or [],
+        duration or None,
+    )
+
+    if not segments:
+        fetcher = transcript_fetcher or get_transcript
+        transcript_result = fetcher(f"https://www.youtube.com/watch?v={video_id}")
+        fetched_video_id = transcript_result[2] if len(transcript_result) >= 3 else None
+        if fetched_video_id != video_id:
+            raise ValueError(
+                f"Transcript fetch returned video {fetched_video_id!r}; expected {video_id!r}."
+            )
+        fetched_duration = float(transcript_result[3] or 0) if len(transcript_result) >= 4 else 0.0
+        source_metadata = transcript_result[4] if len(transcript_result) >= 5 and isinstance(transcript_result[4], dict) else {}
+        fetched_segments = transcript_result[5] if len(transcript_result) >= 6 and isinstance(transcript_result[5], list) else []
+        if fetched_duration > 0:
+            study_pack["video_duration"] = fetched_duration
+            study_pack["video_duration_formatted"] = (
+                f"{int(fetched_duration) // 3600}:"
+                f"{(int(fetched_duration) % 3600) // 60:02d}:"
+                f"{int(fetched_duration) % 60:02d}"
+                if fetched_duration >= 3600
+                else f"{int(fetched_duration) // 60:02d}:{int(fetched_duration) % 60:02d}"
+            )
+        study_pack = enrich_study_pack_metadata(study_pack, source_metadata)
+        duration = float(study_pack.get("video_duration") or 0)
+        segments = normalize_transcript_segments(fetched_segments, duration or None)
+        study_pack["transcript_segments"] = segments
+
+    if not segments:
+        return study_pack
+
+    study_pack = rebuild_study_pack_content_map(study_pack)
+    topics = study_pack.get("topics") if isinstance(study_pack.get("topics"), list) else []
+    def comparable_label(value: Any) -> str:
+        return re.sub(r"^[^A-Za-z0-9]+", "", str(value or "")).strip().lower()
+
+    timed_labels = {
+        comparable_label(item.get("label"))
+        for item in study_pack.get("content_map") or []
+        if isinstance(item, dict) and item.get("start_seconds") is not None
+    }
+    unmatched = []
+    for index, topic in enumerate(topics):
+        title = str(topic.get("title") or "").strip()
+        if title and comparable_label(title) not in timed_labels:
+            unmatched.append({
+                "topic_index": index,
+                "title": title,
+                "key_points": topic.get("key_points") or [],
+            })
+
+    # A semantic pass is needed only for captions whose wording/language does
+    # not lexically match the already-generated English study notes.
+    if unmatched and study_pack.get("timestamp_alignment_version") != 1:
+        if topic_aligner is None:
+            from services.ai import align_topics_to_transcript
+            topic_aligner = align_topics_to_transcript
+        alignments = topic_aligner(unmatched, segments)
+        study_pack = apply_topic_timestamp_alignment(study_pack, alignments)
+        study_pack["timestamp_alignment_version"] = 1
+
+    study_pack["timestamp_backfill_version"] = 1
+    return study_pack
+
 def process_youtube_video(task_id: str, url: str, force_refresh: bool = False, user_id: Optional[str] = None):
     """
     Worker pipeline executed inside a background thread pool.
@@ -156,10 +293,18 @@ def process_youtube_video(task_id: str, url: str, force_refresh: bool = False, u
             update_task(task_id, status="failed", error=str(ve), message="Invalid YouTube URL.", user_id=user_id)
             return
 
+        task_record = get_task(task_id)
+        recorded_video_id = task_record.get("video_id") if task_record else None
+        if recorded_video_id and recorded_video_id != video_id:
+            raise ValueError(
+                f"Task identity mismatch: task has {recorded_video_id!r}, URL has {video_id!r}."
+            )
+
         cached_pdf_path = OUTPUT_DIR / f"{video_id}.pdf"
         
         # Check Caching Block
-        if not force_refresh and cached_pdf_path.exists():
+        cached_pack = _load_verified_cache(video_id, require_provenance=True)
+        if not force_refresh and cached_pack is not None:
             logger.info(f"Cache Hit! Serving cached PDF: {video_id}.pdf")
             update_task(
                 task_id,
@@ -167,6 +312,7 @@ def process_youtube_video(task_id: str, url: str, force_refresh: bool = False, u
                 message="PDF found in cache! Ready for download.",
                 video_id=video_id,
                 pdf_path=str(cached_pdf_path),
+                title=cached_pack.get("title"),
                 user_id=user_id,
             )
             return
@@ -177,11 +323,21 @@ def process_youtube_video(task_id: str, url: str, force_refresh: bool = False, u
         log_stage_event(task_id, "transcript_fetch", "start")  # Phase 4 instrumentation
         transcript_res = get_transcript(url)
         log_stage_event(task_id, "transcript_fetch", "end")  # Phase 4 instrumentation
+        video_metadata = {}
+        transcript_segments = []
         if len(transcript_res) >= 4:
-            transcript_text, target_pages, _, video_duration = transcript_res[:4]
+            transcript_text, target_pages, transcript_video_id, video_duration = transcript_res[:4]
+            if len(transcript_res) >= 5 and isinstance(transcript_res[4], dict):
+                video_metadata = transcript_res[4]
+            if len(transcript_res) >= 6 and isinstance(transcript_res[5], list):
+                transcript_segments = transcript_res[5]
         else:
-            transcript_text, target_pages, _ = transcript_res[:3]
+            transcript_text, target_pages, transcript_video_id = transcript_res[:3]
             video_duration = 0.0
+        if transcript_video_id != video_id:
+            raise ValueError(
+                f"Transcript identity mismatch: got {transcript_video_id!r}, expected {video_id!r}."
+            )
 
         # Phase 4 instrumentation: record transcript size now, independent of
         # whether the AI/PDF stages below succeed or fail.
@@ -211,22 +367,51 @@ def process_youtube_video(task_id: str, url: str, force_refresh: bool = False, u
         log_stage_event(task_id, "transformation", "start")  # Phase 4 instrumentation
         lecture_title = None
         try:
-            import json
             from utils.study_pack import parse_notes_to_study_pack
-            study_pack = parse_notes_to_study_pack(notes, video_id, duration=video_duration, transcript_text=transcript_text)
+            from utils.lecture_identity import (
+                stamp_study_pack_identity,
+                validate_study_pack_identity,
+            )
+            study_pack = parse_notes_to_study_pack(
+                notes,
+                video_id,
+                duration=video_duration,
+                transcript_text=transcript_text,
+                transcript_segments=transcript_segments,
+                metadata=video_metadata,
+            )
+            study_pack = stamp_study_pack_identity(
+                study_pack,
+                video_id,
+                transcript_text,
+                generation_task_id=task_id,
+            )
+            study_pack = repair_study_pack_timestamps(study_pack, video_id)
+            validate_study_pack_identity(study_pack, video_id, require_provenance=True)
             lecture_title = study_pack.get("title")
             cached_json_path = OUTPUT_DIR / f"{video_id}.json"
-            with open(cached_json_path, "w", encoding="utf-8") as f:
-                json.dump(study_pack, f, indent=2)
-            logger.info(f"Saved study pack JSON: {cached_json_path}")
+            logger.info(
+                "Prepared Study Pack task_id=%s video_id=%s transcript_sha256=%s",
+                task_id,
+                video_id,
+                study_pack["lecture_identity"]["transcript_sha256"],
+            )
         except Exception as json_err:
-            logger.warning(f"Failed caching study pack JSON for {video_id}: {json_err}")
+            raise ValueError(f"Study Pack identity/transformation failed: {json_err}") from json_err
         log_stage_event(task_id, "transformation", "end")  # Phase 4 instrumentation
 
         logger.info(f"Rendering HTML notes to PDF file: {cached_pdf_path}")
         update_task(task_id, status="processing", message="Rendering PDF document (Step 3/3)...", user_id=user_id)
         log_stage_event(task_id, "pdf_render", "start")  # Phase 4 instrumentation
-        generate_pdf(notes, str(cached_pdf_path))
+        temporary_pdf = cached_pdf_path.with_name(f".{cached_pdf_path.name}.{task_id}.tmp")
+        with _video_lock(video_id):
+            try:
+                generate_pdf(notes, str(temporary_pdf))
+                _atomic_write_json(cached_json_path, study_pack, task_id)
+                os.replace(temporary_pdf, cached_pdf_path)
+            finally:
+                if temporary_pdf.exists():
+                    temporary_pdf.unlink()
         log_stage_event(task_id, "pdf_render", "end")  # Phase 4 instrumentation
 
         update_task(
@@ -371,16 +556,42 @@ def logout_user(current_user: Dict[str, Any] = Depends(get_current_user)):
 @app.get("/lectures")
 def list_user_lectures(current_user: Dict[str, Any] = Depends(get_current_user)):
     """
-    Returns all lectures and tasks owned by the authenticated user.
+    Returns completed, playable study packs owned by the authenticated user.
     Strictly isolated: does not return tasks belonging to other users.
     """
-    tasks = list_user_tasks(current_user["id"], limit=200)
+    from services.task_repository import deduplicate_lecture_tasks
+    tasks = deduplicate_lecture_tasks(list_user_tasks(current_user["id"], limit=200))
     lectures = []
     for t in tasks:
+        # The library is a collection of generated Study Packs, not a task
+        # history screen. Failed/pending jobs and malformed legacy/test rows
+        # have no usable lecture content and must never become library cards.
+        if t.get("status") != "completed":
+            continue
         vid = t.get("video_id")
-        title = t.get("title")
-        if not title:
-            title = f"Lecture Study Guide ({vid})" if vid else "Lecture Study Guide"
+        if not vid or not (OUTPUT_DIR / f"{vid}.json").exists():
+            continue
+        # Upgrade old fixed-size flashcard decks when the owner opens their
+        # library.  This is intentionally local to the user's own completed
+        # packs and makes the variable, topic-based decks available without
+        # requiring every lecture to be reprocessed from YouTube.
+        cached_json_path = OUTPUT_DIR / f"{vid}.json"
+        try:
+            with open(cached_json_path, "r", encoding="utf-8") as cached_file:
+                study_pack = json.load(cached_file)
+            before_snapshot = json.dumps(study_pack, sort_keys=True, ensure_ascii=False)
+            from utils.study_pack import (
+                ensure_study_pack_flashcards,
+                sanitize_study_pack_display_content,
+            )
+            study_pack = ensure_study_pack_flashcards(study_pack)
+            study_pack = sanitize_study_pack_display_content(study_pack)
+            if json.dumps(study_pack, sort_keys=True, ensure_ascii=False) != before_snapshot:
+                _atomic_write_json(cached_json_path, study_pack, t["task_id"])
+        except Exception as exc:
+            # A single legacy cache should never hide the remaining library.
+            logger.warning("Flashcard upgrade skipped for %s: %s", vid, exc)
+        title = resolve_task_title(t)
         
         pdf_exists = bool(t.get("pdf_path") and os.path.exists(t["pdf_path"]))
         lectures.append({
@@ -392,7 +603,7 @@ def list_user_lectures(current_user: Dict[str, Any] = Depends(get_current_user))
             "created_at": t["created_at"],
             "updated_at": t.get("updated_at"),
             "has_pdf": pdf_exists,
-            "resources": ["notes", "quiz", "flashcards", "revision", "interview"] if t["status"] == "completed" else []
+            "resources": ["notes", "quiz", "flashcards", "revision", "interview"]
         })
 
     return {"lectures": lectures, "count": len(lectures)}
@@ -503,20 +714,49 @@ def start_notes_generation(
     """
     task_id = str(uuid.uuid4())
     logger.info(f"Received request for URL: {request.url} from user {current_user['id']}. Created task: {task_id}")
-    
+
+    from services.transcript import extract_video_id
     try:
-        create_task(task_id, status="pending", url=request.url, user_id=current_user["id"])
+        video_id = extract_video_id(request.url)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    # Reopening an already-generated video must not create another library
+    # card. Reuse the owner's completed task while its verified cache exists.
+    if not request.force_refresh:
+        from services.task_repository import get_latest_completed_task_for_user_video
+        existing_task = get_latest_completed_task_for_user_video(current_user["id"], video_id)
+        cached_pack = _load_verified_cache(video_id, require_provenance=True)
+        if existing_task and cached_pack is not None:
+            logger.info(
+                "Reusing completed task %s for user %s video %s",
+                existing_task["task_id"], current_user["id"], video_id,
+            )
+            return {
+                "task_id": existing_task["task_id"],
+                "status": "completed",
+                "message": "This lecture is already in your library.",
+                "status_url": f"/tasks/{existing_task['task_id']}",
+            }
+
+    try:
+        create_task(
+            task_id,
+            status="pending",
+            url=request.url,
+            user_id=current_user["id"],
+            video_id=video_id,
+        )
     except Exception as e:
         logger.error(f"Failed to create task entry in database: {e}")
         raise HTTPException(status_code=500, detail="Database write failure.")
 
     # Synchronous cache check pre-flight optimization
     try:
-        from services.transcript import extract_video_id
-        video_id = extract_video_id(request.url)
         cached_pdf_path = OUTPUT_DIR / f"{video_id}.pdf"
         
-        if not request.force_refresh and cached_pdf_path.exists():
+        cached_pack = _load_verified_cache(video_id, require_provenance=True)
+        if not request.force_refresh and cached_pack is not None:
             logger.info(f"Sync Cache Hit! Video {video_id} already cached. Completing task immediately.")
             update_task(
                 task_id,
@@ -524,6 +764,7 @@ def start_notes_generation(
                 message="PDF found in cache! Ready for download.",
                 video_id=video_id,
                 pdf_path=str(cached_pdf_path),
+                title=cached_pack.get("title"),
                 user_id=current_user["id"],
             )
             return {
@@ -578,6 +819,8 @@ def get_task_status(
         raise HTTPException(status_code=404, detail="Task not found.")
     
     response = {
+        "task_id": task_id,
+        "video_id": task.get("video_id"),
         "status": task["status"],
         "message": task.get("message")
     }
@@ -620,6 +863,20 @@ def download_pdf(
     if not pdf_path or not os.path.exists(pdf_path):
         logger.error(f"Target PDF file missing from filesystem: {pdf_path}")
         raise HTTPException(status_code=404, detail="PDF output file is missing on storage.")
+
+    video_id = task.get("video_id")
+    cached_pack = _load_verified_cache(video_id, require_provenance=False) if video_id else None
+    unverified_offline_pack = (
+        task.get("generation_method") == "offline_fallback"
+        and cached_pack is not None
+        and not cached_pack.get("lecture_identity")
+    )
+    if not video_id or cached_pack is None or unverified_offline_pack:
+        logger.error("Blocked PDF with missing/mismatched Study Pack task_id=%s", task_id)
+        raise HTTPException(
+            status_code=409,
+            detail="This PDF failed lecture identity validation. Regenerate the lecture before downloading.",
+        )
         
     return FileResponse(
         path=pdf_path,
@@ -652,18 +909,64 @@ def get_task_content(
         raise HTTPException(status_code=404, detail="Video ID missing for task.")
 
     cached_json_path = OUTPUT_DIR / f"{video_id}.json"
-    cached_pdf_path = OUTPUT_DIR / f"{video_id}.pdf"
 
-    import json
     if not cached_json_path.exists():
-        if cached_pdf_path.exists():
-            from utils.study_pack import parse_notes_to_study_pack
-            fallback_md = f"# 📘 Lecture Study Guide ({video_id})\n\n### 📌 Overview\nStudy notes generated for video {video_id}.\n\n## ⚙️ Core Concepts\n- **Key Fact**: Complete study guide notes ready."
-            study_pack = parse_notes_to_study_pack(fallback_md, video_id)
-            with open(cached_json_path, "w", encoding="utf-8") as f:
-                json.dump(study_pack, f, indent=2)
-        else:
-            raise HTTPException(status_code=404, detail="Study pack data file missing on storage.")
+        # A PDF is not a structured cache and cannot establish lecture
+        # identity. Never fabricate generic JSON for a completed task.
+        raise HTTPException(status_code=404, detail="Study pack data file missing on storage.")
 
     with open(cached_json_path, "r", encoding="utf-8") as f:
-        return json.load(f)
+        study_pack = json.load(f)
+
+    from utils.lecture_identity import LectureIdentityMismatch, validate_study_pack_identity
+    try:
+        validate_study_pack_identity(study_pack, video_id)
+        # Legacy offline fallback packs used canned keyword templates and cannot
+        # be proven to belong semantically to their source transcript.
+        if task.get("generation_method") == "offline_fallback" and not study_pack.get("lecture_identity"):
+            raise LectureIdentityMismatch(
+                "Legacy offline-generated Study Pack has no verified transcript provenance."
+            )
+    except LectureIdentityMismatch as exc:
+        logger.error(
+            "Blocked Study Pack mismatch task_id=%s video_id=%s: %s",
+            task_id,
+            video_id,
+            exc,
+        )
+        raise HTTPException(
+            status_code=409,
+            detail="This stored Study Pack failed lecture identity validation. Regenerate this lecture with Force fresh AI regeneration.",
+        ) from exc
+
+    # Older cached packs predate lecture metadata. Backfill once, then persist it
+    # so subsequent opens remain fast and do not repeat the public metadata call.
+    from utils.study_pack import (
+        enrich_study_pack_content_map,
+        enrich_study_pack_metadata,
+        ensure_study_pack_flashcards,
+        sanitize_study_pack_display_content,
+    )
+    source_metadata = {}
+    from services.task_repository import is_generic_lecture_title
+    if not study_pack.get("channel") or is_generic_lecture_title(study_pack.get("title")):
+        from services.transcript import get_video_metadata
+        source_metadata = get_video_metadata(video_id)
+    before_snapshot = json.dumps(study_pack, sort_keys=True, ensure_ascii=False)
+    study_pack = enrich_study_pack_metadata(study_pack, source_metadata)
+    study_pack = ensure_study_pack_flashcards(study_pack)
+    study_pack = sanitize_study_pack_display_content(study_pack)
+    try:
+        study_pack = repair_study_pack_timestamps(study_pack, video_id)
+    except Exception as exc:
+        # Keep the study pack usable when YouTube temporarily blocks captions.
+        # The absence of a success marker makes a later open retry the repair.
+        logger.warning("Timestamp backfill failed for %s: %s", video_id, exc)
+        study_pack = enrich_study_pack_content_map(study_pack)
+    after_snapshot = json.dumps(study_pack, sort_keys=True, ensure_ascii=False)
+    if after_snapshot != before_snapshot:
+        _atomic_write_json(cached_json_path, study_pack, task_id)
+
+    # The response identity lets clients reject stale responses for another task.
+    study_pack["task_id"] = task_id
+    return study_pack

@@ -21,7 +21,7 @@ export function normalizeLecture(item) {
 
   const taskId = item.task_id || item.taskId;
   const videoId = item.video_id || item.videoId;
-  const title = item.title || (videoId ? `Lecture Study Guide (${videoId})` : 'Lecture Study Guide');
+  const title = item.title || 'Untitled Study Pack';
   const rawCreated = item.created_at || item.createdAtISO || item.createdAt;
 
   let isoString;

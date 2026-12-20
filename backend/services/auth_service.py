@@ -247,7 +247,7 @@ DEMO_SEEDED_LECTURES = [
 def ensure_demo_user() -> Dict[str, Any]:
     """
     Idempotently ensures that the configured demo user and curated demo lectures
-    exist in SQLite. Prunes uncurated legacy/test tasks and does not auto-assign unowned tasks.
+    exist in SQLite. Existing user-created lectures are always preserved.
     """
     from services.task_repository import _get_connection
     from config import OUTPUT_DIR
@@ -261,14 +261,10 @@ def ensure_demo_user() -> Dict[str, Any]:
             user_id=DEMO_USER_ID,
         )
 
-        # Seed curated demo lectures idempotently and prune non-curated tasks
+        # Seed curated demo lectures idempotently. Never prune other rows here:
+        # Demo Student is an actual interactive account in local deployments,
+        # so non-curated rows may be genuine user-created Study Packs.
         with _get_connection() as conn:
-            curated_ids = [lec["task_id"] for lec in DEMO_SEEDED_LECTURES]
-            placeholders = ",".join("?" for _ in curated_ids)
-            conn.execute(
-                f"DELETE FROM tasks WHERE user_id = ? AND task_id NOT IN ({placeholders})",
-                (DEMO_USER_ID, *curated_ids),
-            )
             for lec in DEMO_SEEDED_LECTURES:
                 pdf_file = OUTPUT_DIR / f"{lec['video_id']}.pdf"
                 pdf_path = str(pdf_file) if pdf_file.exists() else None

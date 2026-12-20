@@ -97,6 +97,5 @@ def test_fallback_when_duration_unavailable():
         transcript_text=""
     )
 
-    # Should only have Introduction and no fabricated intervals
-    assert len(pack["timestamps"]) == 1
-    assert pack["timestamps"][0]["time"] == "00:00"
+    assert pack["timestamps"] == []
+    assert pack["content_map"][0]["start_seconds"] is None

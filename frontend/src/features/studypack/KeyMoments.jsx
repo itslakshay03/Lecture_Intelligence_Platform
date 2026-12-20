@@ -1,6 +1,7 @@
 import React from 'react';
 import { Play } from 'lucide-react';
 import { stripLeadingEmoji } from './lib/notes';
+import { normalizeTimestampRecords } from '@/lib/timestamps';
 
 /**
  * `studyPack.timestamps` rendered as clickable chips. Clicking calls `onSeek(sec)`
@@ -8,11 +9,7 @@ import { stripLeadingEmoji } from './lib/notes';
  * that second). No timestamp is invented; the list is passed straight through.
  */
 export default function KeyMoments({ timestamps = [], duration = 0, onSeek }) {
-  const list = Array.isArray(timestamps)
-    ? timestamps
-        .filter((t) => t && typeof t.sec === 'number' && t.sec >= 0 && (!duration || t.sec < duration))
-        .sort((a, b) => a.sec - b.sec)
-    : [];
+  const list = normalizeTimestampRecords(timestamps, duration);
 
   if (list.length < 2) return null;
 

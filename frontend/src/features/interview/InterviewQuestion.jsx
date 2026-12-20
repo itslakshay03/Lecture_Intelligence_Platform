@@ -1,46 +1,41 @@
 import React from 'react';
-import { Check, Flag } from 'lucide-react';
+import { BookOpen, ChevronDown } from 'lucide-react';
 import InterviewAnswer from './InterviewAnswer';
 
-const DIFF_CLASS = { basic: 'iv-diff--basic', intermediate: 'iv-diff--intermediate', advanced: 'iv-diff--advanced' };
-
-/** One interview question with its reveal-able answer and session-only marks. */
-export default function InterviewQuestion({ question, index, total, revealed, onToggleReveal, mark, onMark }) {
-  const promptId = `${question.id}-prompt`;
+export default function InterviewQuestion({ question, number, expanded, onToggle }) {
+  const headingId = `important-question-${question.id}`;
+  const regionId = `important-answer-${question.id}`;
 
   return (
-    <article className="iv-card" aria-labelledby={promptId}>
-      <div className="iv-card-head">
-        <span className={`iv-diff ${DIFF_CLASS[question.difficulty] || ''}`}>{question.difficultyLabel}</span>
-        <span className="iv-card-count">Question {index + 1} of {total}</span>
-      </div>
-
-      <h2 id={promptId} className="iv-question">{question.question}</h2>
-
-      <InterviewAnswer
-        id={question.id}
-        answer={question.answer}
-        revealed={revealed}
-        onToggle={onToggleReveal}
-      />
-
-      <div className="iv-mark-group" role="group" aria-label="Mark this question (this session only)">
-        <button
-          type="button"
-          className={`iv-mark-btn iv-mark-btn--flag${mark === 'flagged' ? ' is-active' : ''}`}
-          aria-pressed={mark === 'flagged'}
-          onClick={() => onMark(mark === 'flagged' ? null : 'flagged')}
-        >
-          <Flag size={14} /> Flag for review
-        </button>
-        <button
-          type="button"
-          className={`iv-mark-btn iv-mark-btn--review${mark === 'reviewed' ? ' is-active' : ''}`}
-          aria-pressed={mark === 'reviewed'}
-          onClick={() => onMark(mark === 'reviewed' ? null : 'reviewed')}
-        >
-          <Check size={14} /> Mark reviewed
-        </button>
+    <article className={`iv-question-card${expanded ? ' is-expanded' : ''}`}>
+      <button
+        id={headingId}
+        type="button"
+        className="iv-question-trigger"
+        aria-expanded={expanded}
+        aria-controls={regionId}
+        onClick={onToggle}
+      >
+        <span className="iv-number" aria-hidden="true">{String(number).padStart(2, '0')}</span>
+        <span className="iv-question-copy">
+          <span className="iv-question-text">{question.question}</span>
+          <span className="iv-question-meta">
+            <span className={`iv-tag iv-tag--${question.category}`}>{question.categoryLabel}</span>
+            {question.resolvedTopic && (
+              <span className="iv-tag iv-tag--topic"><BookOpen size={12} /> {question.resolvedTopic}</span>
+            )}
+          </span>
+        </span>
+        <ChevronDown className="iv-chevron" size={18} aria-hidden="true" />
+      </button>
+      <div
+        id={regionId}
+        className="iv-answer-region"
+        role="region"
+        aria-labelledby={headingId}
+        hidden={!expanded}
+      >
+        <InterviewAnswer answer={question.answer} />
       </div>
     </article>
   );
