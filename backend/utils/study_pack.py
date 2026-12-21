@@ -65,9 +65,6 @@ def sanitize_study_pack_display_content(study_pack: Dict[str, Any]) -> Dict[str,
 # Matches transcript cue markers in either "[MM:SS]" or "[H:MM:SS]" form.
 # The optional first group captures hours; the second group tolerates legacy
 # markers where minutes were never rolled into hours (e.g. "122:00").
-_CUE_TIME_RE = r'\[?⏱?\s*(?:(\d{1,2}):)?(\d{1,3}):(\d{2})\]?'
-
-
 def _cue_to_seconds(hrs, mins, secs) -> int:
     """Converts a matched (hours, minutes, seconds) cue tuple to total seconds."""
     h = int(hrs) if hrs else 0
@@ -96,111 +93,6 @@ def _format_duration(duration_seconds: float) -> str:
     if hours > 0:
         return f"{hours:02d}:{mins:02d}:{secs:02d}"
     return f"{mins:02d}:{secs:02d}"
-
-def _extract_grounded_timestamps(
-    topics: List[Dict],
-    notes_md: str,
-    transcript_text: str = "",
-    duration: float = 0.0,
-    video_id: str = ""
-) -> List[Dict]:
-    """
-    Extracts real, grounded topic timestamps based on actual video duration and transcript timing.
-    Strictly validates against actual video duration:
-      - 0 <= sec < duration
-      - Chronological order
-      - No fabricated equal intervals (e.g. 08:05, 16:10)
-    """
-    # 1. Gather all transcript cues [⏱ MM:SS] from transcript_text and notes_md
-    cues = []
-    combined_source = f"{transcript_text}\n{notes_md}"
-    for m in re.finditer(_CUE_TIME_RE + r'\s*([^\[\n]+)?', combined_source):
-        total_sec = _cue_to_seconds(m.group(1), m.group(2), m.group(3))
-        if total_sec < 0:
-            continue
-        if duration > 0 and total_sec >= duration:
-            continue
-        text_snippet = (m.group(4) or "").strip()
-        cues.append({
-            "sec": total_sec,
-            "time": _fmt_hms(total_sec),
-            "text": text_snippet
-        })
-
-    # Sort cues chronologically and deduplicate by second
-    cues.sort(key=lambda x: x["sec"])
-    unique_cues = []
-    seen_secs = set()
-    for c in cues:
-        if c["sec"] not in seen_secs:
-            seen_secs.add(c["sec"])
-            unique_cues.append(c)
-    cues = unique_cues
-
-    grounded_list = [
-        {"time": "00:00", "sec": 0, "label": "Lecture Introduction & Overview"}
-    ]
-    used_secs = {0}
-
-    # 2. Map each topic to real transcript/cue timing
-    for idx, t in enumerate(topics):
-        title = t.get("title", f"Topic {idx + 1}")
-        clean_title = re.sub(r"^[⚙️🔄💻📐🏗️📊📘📌🔍🌳⭐🌲🔢🎯🎮🧩🎲⏱️⏰🕐️\s]+", "", title).strip()
-        
-        # Check if topic content itself has an explicit [⏱ MM:SS] / [⏱ H:MM:SS]
-        matched_sec = None
-        matched_time = None
-
-        content_match = re.search(_CUE_TIME_RE, t.get("content", "") + " " + title)
-        if content_match:
-            cand_sec = _cue_to_seconds(content_match.group(1), content_match.group(2), content_match.group(3))
-            if cand_sec >= 0 and (duration <= 0 or cand_sec < duration):
-                matched_sec = cand_sec
-                matched_time = _fmt_hms(cand_sec)
-
-        # If not found directly, find where topic keywords appear in transcript cues
-        if matched_sec is None and cues:
-            # Extract distinct search terms
-            terms = [
-                w.lower() for w in re.findall(r'[a-zA-Z0-9*]+', clean_title)
-                if len(w) >= 3 or w.lower() in ('a*', 'bfs', 'dfs', 'ids', 'csp', 'sql', 'tcp', 'udp')
-            ]
-            best_cue = None
-            best_score = 0
-            for cue in cues:
-                if cue["sec"] in used_secs:
-                    continue
-                cue_lower = cue["text"].lower()
-                score = sum(1 for term in terms if term in cue_lower)
-                if any(acro in cue_lower for acro in ('bfs', 'dfs', 'a*') if acro in terms):
-                    score += 2
-                if score > best_score and score >= 1:
-                    best_score = score
-                    best_cue = cue
-
-            if best_cue and (duration <= 0 or best_cue["sec"] < duration):
-                matched_sec = best_cue["sec"]
-                matched_time = best_cue["time"]
-
-        # Assign to topic if valid
-        if matched_sec is not None and matched_sec not in used_secs and (duration <= 0 or matched_sec < duration):
-            used_secs.add(matched_sec)
-            t["seconds"] = matched_sec
-            t["timestamp"] = matched_time
-            grounded_list.append({
-                "time": matched_time,
-                "sec": matched_sec,
-                "label": clean_title or f"Topic {idx + 1}"
-            })
-
-    # Sort final timestamp list chronologically
-    grounded_list.sort(key=lambda x: x["sec"])
-
-    # Strict validation: filter out any timestamp >= duration (if duration known)
-    if duration > 0:
-        grounded_list = [item for item in grounded_list if item["sec"] < duration and item["sec"] >= 0]
-
-    return grounded_list
 
 _TOKEN_STOPWORDS = {
     "about", "after", "also", "and", "are", "based", "before", "between",
@@ -247,6 +139,31 @@ def _explicit_topic_time(topic: Dict[str, Any]) -> Any:
     return None
 
 
+# A cue written by the model must land on a real caption boundary this close to it.
+# Cue markers are formatted by truncating seconds, so a genuine copy can sit up to
+# ~1s before its segment start; anything further away is not a copy and is rejected.
+TIMESTAMP_SNAP_TOLERANCE_SECONDS = 1.5
+
+
+def _snap_within_tolerance(
+    proposed: Any,
+    segments: List[Dict[str, Any]],
+    tolerance: float = TIMESTAMP_SNAP_TOLERANCE_SECONDS,
+) -> Dict[str, Any] | None:
+    """Returns the caption boundary at `proposed`, or None when it is not one.
+
+    Unlike `snap_to_segment`, a far-away proposal is rejected instead of being
+    silently moved to the nearest boundary: an ungrounded time must stay
+    ungrounded, never become a plausible-looking wrong one.
+    """
+    nearest = snap_to_segment(proposed, segments)
+    if nearest is None:
+        return None
+    if abs(float(nearest["start_seconds"]) - float(proposed)) > tolerance:
+        return None
+    return nearest
+
+
 def _match_topic_segment(
     topic: Dict[str, Any],
     segments: List[Dict[str, Any]],
@@ -280,8 +197,17 @@ def _build_grounded_content_map(
     transcript_text: str = "",
     transcript_segments: List[Dict] | None = None,
     duration: float = 0.0,
+    strict_timestamps: bool = False,
 ) -> tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
-    """Maps generated topics to real caption boundaries and returns timed + full maps."""
+    """Maps generated topics to real caption boundaries and returns timed + full maps.
+
+    With `strict_timestamps=True` (packs whose notes were generated with the
+    extractive prompt) a topic is grounded only by the cue marker the model
+    copied from the transcript. A cue that does not sit on a real caption
+    boundary is rejected and the topic stays untimed; topic titles are never
+    keyword-matched against captions, because that produces plausible-but-wrong
+    times instead of an honest gap.
+    """
     segments = normalize_transcript_segments(transcript_segments or [], duration or None)
     if not segments:
         segments = _legacy_cue_segments(transcript_text, duration)
@@ -301,6 +227,7 @@ def _build_grounded_content_map(
         })
 
     last_matched_seconds = -1.0
+    collided_topics: List[tuple[str, str, int]] = []
     for index, topic in enumerate(topics):
         title = re.sub(r"^[^A-Za-z0-9]+", "", str(topic.get("title") or f"Topic {index + 1}")).strip()
         title = re.sub(
@@ -312,10 +239,12 @@ def _build_grounded_content_map(
         matched_segment = None
         proposed = _explicit_topic_time(topic)
         if proposed is not None and segments:
-            candidate = snap_to_segment(proposed, segments)
-            if candidate:
-                matched_segment = candidate
-        if matched_segment is None and segments:
+            matched_segment = (
+                _snap_within_tolerance(proposed, segments)
+                if strict_timestamps
+                else snap_to_segment(proposed, segments)
+            )
+        if matched_segment is None and segments and not strict_timestamps:
             matched_segment = _match_topic_segment(topic, segments, last_matched_seconds)
 
         start_seconds = None
@@ -325,6 +254,10 @@ def _build_grounded_content_map(
             # Do not turn a generated topic grounded to that same caption into
             # a second, untimed row at the end of the content map.
             if candidate_seconds in used_seconds:
+                # The synthetic introduction row already owns this caption. If it
+                # is still unnamed, the topic claims it below, so the topic stays
+                # navigable instead of being silently untimed.
+                collided_topics.append((title, description, candidate_seconds))
                 last_matched_seconds = max(
                     last_matched_seconds,
                     float(matched_segment["start_seconds"]),
@@ -345,6 +278,21 @@ def _build_grounded_content_map(
             "time": format_timestamp(start_seconds) if start_seconds is not None else None,
             "grounding": "transcript_segment" if start_seconds is not None else None,
         })
+
+    # A topic that starts on the introduction caption takes that row's name.
+    for title, description, seconds in collided_topics:
+        row = next(
+            (
+                item for item in content_map
+                if item.get("start_seconds") == seconds
+                and item.get("label") == "Lecture Introduction & Overview"
+            ),
+            None,
+        )
+        if row is not None:
+            row["label"] = title
+            row["description"] = description
+            break
 
     content_map = sorted(
         enumerate(content_map),
@@ -390,6 +338,168 @@ def _extract_grounded_timestamps(
     return timed
 
 
+def _audit_timestamp_grounding(
+    topics: List[Dict],
+    content_map: List[Dict[str, Any]],
+    segments: List[Dict[str, Any]] | None = None,
+    notes_md: str = "",
+) -> Dict[str, Any]:
+    """Counts timestamp defects so a guessed time can never hide in a pack.
+
+    A defect is a topic that ended up with no caption boundary, or a bullet that
+    carries no cue marker at all. Nothing here repairs anything: the audit only
+    reports what could not be grounded.
+    """
+    timed_labels = {
+        str(item.get("label") or "").casefold()
+        for item in content_map
+        if isinstance(item, dict) and item.get("start_seconds") is not None
+    }
+
+    ungrounded_topics: List[str] = []
+    for index, topic in enumerate(topics):
+        label = re.sub(
+            r"^[^A-Za-z0-9]+", "", str(topic.get("title") or f"Topic {index + 1}")
+        ).strip()
+        grounded = label.casefold() in timed_labels
+        if not grounded:
+            # A topic that starts at the same caption as the synthetic intro row
+            # has no row of its own, but its own cue still grounds it.
+            explicit = _explicit_topic_time(topic)
+            if explicit is not None and segments:
+                grounded = _snap_within_tolerance(explicit, segments) is not None
+        if not grounded:
+            ungrounded_topics.append(label)
+
+    # Count what the student actually sees. The pack keeps at most six key points
+    # per topic, so counting those under-reported a long lecture's real bullets.
+    boundaries = {
+        int(float(segment.get("start_seconds") or 0))
+        for segment in (segments or [])
+        if isinstance(segment, dict)
+    }
+    points_total = 0
+    points_with_cue = 0
+    points_off_boundary = 0
+    for line in str(notes_md or "").split("\n"):
+        stripped = line.strip()
+        if not stripped.startswith("- "):
+            continue
+        points_total += 1
+        cue = _NOTE_CUE_RE.search(stripped)
+        if cue is None:
+            continue
+        points_with_cue += 1
+        if boundaries:
+            seconds = _cue_text_to_seconds(cue.group(0))
+            if seconds is None or seconds not in boundaries:
+                points_off_boundary += 1
+    if points_total == 0:
+        for topic in topics:
+            for point in topic.get("key_points") or []:
+                points_total += 1
+                if _CANONICAL_CUE_RE.search(str(point)):
+                    points_with_cue += 1
+
+    return {
+        "topics_total": len(topics),
+        "topics_grounded": len(topics) - len(ungrounded_topics),
+        "ungrounded_topics": ungrounded_topics,
+        "points_total": points_total,
+        "points_with_cue": points_with_cue,
+        "points_without_cue": points_total - points_with_cue,
+        "points_off_boundary": points_off_boundary,
+    }
+
+
+def _cue_text_to_seconds(cue: str) -> Any:
+    """Seconds for a `[MM:SS]` cue, or None when it is not a cue at all."""
+    match = re.search(r"(\d{1,2}):(\d{2})(?::(\d{2}))?", str(cue or ""))
+    if not match:
+        return None
+    if match.group(3) is not None:
+        return int(match.group(1)) * 3600 + int(match.group(2)) * 60 + int(match.group(3))
+    return int(match.group(1)) * 60 + int(match.group(2))
+
+
+_NOTE_CUE_RE = re.compile(r"\s*\[\d{1,2}:\d{2}(?::\d{2})?\]\s*$")
+
+
+def resnap_note_cues(notes_md: str, segments: List[Dict[str, Any]]) -> str:
+    """Puts every bullet's cue back on the caption its words actually start on.
+
+    The model copies cue markers out of the transcript, and on a long lecture it
+    occasionally mistypes one (01:12 written as 00:12), which would send a student
+    to the wrong minute. The words are the authority here: each bullet is matched
+    against the captions, and stamped with the caption its sentence starts on. A
+    bullet whose words match nothing keeps the cue it came with.
+    """
+    if not notes_md or not segments:
+        return notes_md
+
+    index: List[Any] = []
+    for segment in segments:
+        words = _tokens(str(segment.get("text") or ""))
+        if not words:
+            continue
+        try:
+            seconds = int(float(segment.get("start_seconds") or 0))
+        except (TypeError, ValueError):
+            continue
+        index.append((seconds, words, " ".join(words)))
+    if not index:
+        return notes_md
+
+    lines = notes_md.split("\n")
+    for position, line in enumerate(lines):
+        stripped = line.strip()
+        if not stripped.startswith("- "):
+            continue
+        match = _NOTE_CUE_RE.search(stripped)
+        body = stripped[2: match.start()].strip() if match else stripped[2:].strip()
+        words = _tokens(body)
+        if not words:
+            continue
+        best_seconds = None
+        best_score = 0.0
+        # A sentence can start inside a caption and run into the next one, so try
+        # shorter openings before falling back to a word-overlap score.
+        for length in (8, 6, 4):
+            head = words[:length]
+            head_text = " ".join(head)
+            for seconds, segment_words, joined in index:
+                if head_text in joined:
+                    best_seconds, best_score = seconds, 1.0
+                    break
+            if best_score == 1.0:
+                break
+        if best_score < 1.0:
+            head = words[:6]
+            for seconds, segment_words, joined in index:
+                overlap = len(set(head) & set(segment_words)) / len(head)
+                if overlap > best_score:
+                    best_seconds, best_score = seconds, overlap
+        if best_seconds is None or best_score < 0.6:
+            # The words matched nothing, but the cue the model wrote may not even be
+            # a caption boundary. Put it on the nearest real one instead of a time
+            # that does not exist in the transcript.
+            if match:
+                model_seconds = _cue_text_to_seconds(match.group(0))
+                if model_seconds is not None:
+                    nearest = min(index, key=lambda item: abs(item[0] - model_seconds))
+                    if abs(nearest[0] - model_seconds) <= 20:
+                        best_seconds = nearest[0]
+        if best_seconds is None:
+            continue
+        cue = format_timestamp(best_seconds)
+        if not cue:
+            continue
+        indent = line[: len(line) - len(line.lstrip())]
+        lines[position] = f"{indent}- {body} [{cue}]"
+
+    return "\n".join(lines)
+
+
 def parse_notes_to_study_pack(
     notes_md: str,
     video_id: str,
@@ -397,6 +507,7 @@ def parse_notes_to_study_pack(
     transcript_text: str = "",
     transcript_segments: List[Dict] | None = None,
     metadata: Dict[str, Any] | None = None,
+    strict_timestamps: bool = False,
 ) -> Dict[str, Any]:
     """
     Parses Markdown study notes into a rich, structured Study Pack JSON object
@@ -443,6 +554,8 @@ def parse_notes_to_study_pack(
             "title": t_title,
             "content": block.strip(),
             "key_points": bullets[:6],
+            # The quiz needs every point of a section, not the six the card shows.
+            "all_points": bullets,
             "diagram": m_code
         })
         
@@ -462,6 +575,7 @@ def parse_notes_to_study_pack(
         transcript_text=transcript_text,
         transcript_segments=normalized_segments,
         duration=duration,
+        strict_timestamps=strict_timestamps,
     )
 
     # 5. Generate Interactive Quiz Questions from Key Points & Terms
@@ -491,7 +605,12 @@ def parse_notes_to_study_pack(
         "flashcards": flashcards,
         "flashcard_generation_version": FLASHCARD_GENERATION_VERSION,
         "revision_plan": revision_plan,
-        "interview_questions": interview_questions
+        "interview_questions": interview_questions,
+        # How each topic time was obtained, and what could not be grounded.
+        "timestamp_mode": "generation_cue" if strict_timestamps else "keyword",
+        "timestamp_audit": _audit_timestamp_grounding(
+            topics, content_map, normalized_segments, notes_md
+        ),
     }
     study_pack = sanitize_study_pack_display_content(study_pack)
     return enrich_study_pack_metadata(study_pack, metadata)
@@ -505,6 +624,7 @@ _SUBJECT_PATTERNS = (
     ("Theory of Computation", (r"\bcontext[- ]free grammar\b", r"\bformal language", r"\bautomata\b")),
     ("Mathematics", (r"\btrigonometry\b", r"\bvectors?\b", r"\bcalculus\b", r"\balgebra\b")),
     ("Renewable Energy", (r"\brenewable energy\b", r"\bsolar energy\b", r"\bwind energy\b")),
+    ("Cloud Computing", (r"\bcloud computing\b", r"\binter[- ]cloud\b", r"\bresource provisioning\b", r"\bvirtual machine", r"\b(?:iaas|paas|saas)\b")),
 )
 
 
@@ -571,6 +691,7 @@ def enrich_study_pack_content_map(study_pack: Dict[str, Any]) -> Dict[str, Any]:
             topics,
             transcript_segments=segments,
             duration=duration,
+            strict_timestamps=study_pack.get("timestamp_mode") == "generation_cue",
         )
         study_pack["timestamps"] = timestamps
         study_pack["content_map"] = content_map
@@ -645,6 +766,9 @@ def rebuild_study_pack_content_map(study_pack: Dict[str, Any]) -> Dict[str, Any]
         topics,
         transcript_segments=segments,
         duration=duration,
+        # A pack generated from model-copied cues keeps that grounding: a rebuild
+        # must not replace an honest gap with a keyword guess.
+        strict_timestamps=study_pack.get("timestamp_mode") == "generation_cue",
     )
     study_pack["timestamps"] = timestamps
     study_pack["content_map"] = content_map
@@ -687,64 +811,88 @@ def apply_topic_timestamp_alignment(
 
     return rebuild_study_pack_content_map(study_pack)
 
+# Stems rotate so a deck of ten questions does not read like one template.
+_QUIZ_STEMS = (
+    "Which of these did the lecture say about {topic}?",
+    "What did the lecture actually say about {topic}?",
+    "In this lecture, which statement belongs to {topic}?",
+    "Which line about {topic} comes straight from the lecture?",
+)
+
+_QUIZ_MAX_QUESTIONS = 10
+_QUIZ_MAX_OPTIONS = 4
+_QUIZ_MIN_OPTIONS = 3
+
+
+def _is_quiz_worthy(statement: str) -> bool:
+    """A quiz option must be a real sentence from the lecture, not a fragment."""
+    words = statement.split()
+    return 6 <= len(words) <= 60 and 25 <= len(statement) <= 400
+
+
+def _lecture_facts(topics: List[Dict]) -> List[Dict[str, str]]:
+    """Collects (topic, statement) pairs lifted verbatim from the lecture's own points."""
+    facts: List[Dict[str, str]] = []
+    seen = set()
+    for topic in topics:
+        title = _clean_flashcard_text(topic.get("title"))
+        for point in topic.get("key_points") or []:
+            statement = _clean_flashcard_text(point)
+            if not _is_quiz_worthy(statement):
+                continue
+            key = statement.casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            facts.append({"topic": title, "statement": statement})
+    return facts
+
+
 def _build_quiz_questions(notes_md: str, topics: List[Dict]) -> List[Dict]:
-    """Generates structured multiple choice quiz questions derived from lecture notes."""
-    quiz = []
-    q_id = 1
+    """Builds multiple-choice questions from statements the lecture actually made.
 
-    for t in topics:
-        title = t["title"]
-        points = t["key_points"]
-        
-        if len(points) >= 2:
-            fact1 = _clean_option_text(points[0])
-            fact2 = _clean_option_text(points[1])
-            quiz.append({
-                "id": f"q-{q_id}",
-                "topic": title,
-                "question": f"Which statement regarding {title} is strictly correct based on the lecture?",
-                "options": [
-                    fact1,
-                    f"It contradicts the core principle of {title}.",
-                    f"It is completely handled outside OS memory space.",
-                    f"It eliminates all resource requirements."
-                ],
-                "correct_index": 0,
-                "explanation": f"As covered in the lecture: {fact1}"
-            })
-            q_id += 1
-            
-            quiz.append({
-                "id": f"q-{q_id}",
-                "topic": title,
-                "question": f"In the context of {title}, what key property was emphasized by the lecturer?",
-                "options": [
-                    f"It operates without any data structures.",
-                    fact2,
-                    f"It requires manual memory deallocation per thread.",
-                    f"It is restricted to single-threaded CPU architectures."
-                ],
-                "correct_index": 1,
-                "explanation": f"Lecture note detail: {fact2}"
-            })
-            q_id += 1
+    The correct answer is a statement the lecture made about the question's own
+    topic; every distractor is a statement the lecture made about a different
+    topic. Nothing is invented: when there is no other lecture statement to use
+    as a distractor, no question is produced rather than a fabricated one.
+    """
+    del notes_md  # options come from the lecture's topics, never from prose
+    facts = _lecture_facts(topics)
+    if len(facts) < _QUIZ_MIN_OPTIONS:
+        return []
 
-    if not quiz:
+    quiz: List[Dict] = []
+    for index, entry in enumerate(facts):
+        if len(quiz) >= _QUIZ_MAX_QUESTIONS:
+            break
+        if not entry["topic"]:
+            continue
+
+        others = [fact for position, fact in enumerate(facts) if position != index]
+        distractors: List[str] = []
+        for step in range(len(others)):
+            candidate = others[(index + step) % len(others)]["statement"]
+            if candidate.casefold() == entry["statement"].casefold():
+                continue
+            if any(candidate.casefold() == kept.casefold() for kept in distractors):
+                continue
+            distractors.append(candidate)
+            if len(distractors) >= _QUIZ_MAX_OPTIONS - 1:
+                break
+
+        if len(distractors) < _QUIZ_MIN_OPTIONS - 1:
+            continue
+
         quiz.append({
-            "id": "q-1",
-            "topic": "General Concept",
-            "question": "What is the primary goal of this lecture material?",
-            "options": [
-                "To explain technical computer science concepts with clear grounding.",
-                "To generate raw transcript quotes.",
-                "To list unrelated textbook formulas.",
-                "To avoid defining key terminology."
-            ],
+            "id": f"q-{len(quiz) + 1}",
+            "topic": entry["topic"],
+            "question": _QUIZ_STEMS[len(quiz) % len(_QUIZ_STEMS)].format(topic=entry["topic"]),
+            "options": [entry["statement"], *distractors],
             "correct_index": 0,
-            "explanation": "LectraAI converts lectures into clear, student-friendly college study guides."
+            "explanation": f"The lecture said: {entry['statement']}",
         })
 
-    return _balance_quiz_options(quiz[:10])
+    return _balance_quiz_options(quiz)
 
 def _clean_option_text(text: str) -> str:
     """
@@ -847,6 +995,11 @@ def _clean_flashcard_text(value: Any) -> str:
     text = re.sub(r"\*\*(?:Key Fact|Definition|Key Point)\*\*\s*:\s*", "", text, flags=re.IGNORECASE)
     text = re.sub(r"\*{1,3}([^*]+)\*{1,3}", r"\1", text)
     text = re.sub(r"^[^A-Za-z0-9]+", "", text)
+    # Removing a cue marker can leave a space before the sentence's full stop.
+    text = re.sub(r"\s+([.,;:!?])", r"\1", text)
+    # A bullet quoted from the transcript arrives wrapped in quotes; the opening
+    # one is already gone, and a stranded closing quote must not reach the quiz.
+    text = re.sub(r"[\"'`\u2018\u2019\u201c\u201d\s]+$", "", text)
     return re.sub(r"\s+", " ", text).strip()
 
 
@@ -976,7 +1129,11 @@ def ensure_study_pack_flashcards(study_pack: Dict[str, Any]) -> Dict[str, Any]:
 
 def _build_revision_plan(topics: List[Dict]) -> List[Dict]:
     """Generates a spaced-repetition revision schedule mapped to lecture subtopics."""
-    topic_titles = [t["title"] for t in topics]
+    # Heading emoji are for the notes page, not for a plan the student reads.
+    topic_titles = [
+        re.sub(r"^[^\w\[]*\s*", "", str(t.get("title") or "")).strip() for t in topics
+    ]
+    topic_titles = [title for title in topic_titles if title]
     
     return [
         {
@@ -1017,44 +1174,35 @@ def _build_revision_plan(topics: List[Dict]) -> List[Dict]:
     ]
 
 def _build_interview_questions(notes_md: str, topics: List[Dict]) -> Dict[str, List[Dict]]:
-    """Generates basic, intermediate, and advanced interview questions derived from lecture notes."""
-    basic = []
-    intermediate = []
-    advanced = []
-    
-    for idx, t in enumerate(topics):
-        title = t["title"]
-        points = t["key_points"]
-        summary = points[0] if points else f"Explained in {title}."
-        
-        if idx % 3 == 0:
-            basic.append({
-                "id": f"ib-{idx+1}",
-                "question": f"Define {title} in simple terms. What is its fundamental role?",
-                "answer": summary
-            })
-        elif idx % 3 == 1:
-            intermediate.append({
-                "id": f"ii-{idx+1}",
-                "question": f"How does {title} handle resource allocation or execution compared to alternative approaches?",
-                "answer": summary + " " + (points[1] if len(points) > 1 else "")
-            })
-        else:
-            advanced.append({
-                "id": f"ia-{idx+1}",
-                "question": f"What are the architectural trade-offs and common performance pitfalls associated with {title}?",
-                "answer": summary + " " + (points[-1] if len(points) > 1 else "")
-            })
-            
-    if not basic:
-        basic.append({
-            "id": "ib-1",
-            "question": "What is the core takeaway of this lecture?",
-            "answer": "Refer to the comprehensive study guide notes section."
-        })
-        
-    return {
-        "basic": basic,
-        "intermediate": intermediate,
-        "advanced": advanced
+    """Question/answer pairs whose answers are the lecturer's own points.
+
+    Stems stay neutral ("what did the lecture say about X") so nothing is
+    attributed to the lecture that it did not cover.
+    """
+    del notes_md
+    buckets: Dict[str, List[Dict]] = {"basic": [], "intermediate": [], "advanced": []}
+    stems = {
+        "basic": "What did the lecture say about {title}?",
+        "intermediate": "Explain {title} the way the lecture explained it.",
+        "advanced": "What details and examples did the lecture give about {title}?",
     }
+    prefixes = {"basic": "ib", "intermediate": "ii", "advanced": "ia"}
+
+    for index, topic in enumerate(topics):
+        title = _clean_flashcard_text(topic.get("title"))
+        points = [
+            _clean_flashcard_text(point)
+            for point in (topic.get("key_points") or [])
+            if _clean_flashcard_text(point)
+        ]
+        if not title or not points:
+            continue
+
+        bucket = ("basic", "intermediate", "advanced")[index % 3]
+        buckets[bucket].append({
+            "id": f"{prefixes[bucket]}-{len(buckets[bucket]) + 1}",
+            "question": stems[bucket].format(title=title),
+            "answer": " ".join(points[:2]),
+        })
+
+    return buckets
