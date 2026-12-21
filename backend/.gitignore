@@ -37,3 +37,6 @@ output/temp/
 Thumbs.db
 .vscode/
 .idea/
+
+# On-screen frames captured for study notes (regenerable, can be large)
+output/frames/
