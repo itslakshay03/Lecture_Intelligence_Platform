@@ -5120,3 +5120,63 @@ mark.sp-hl-current {
   .dash-progress-metrics { grid-template-columns: 1fr; }
   .dash-hero-pill + .dash-hero-pill::before { display: none; }
 }
+
+/* --- Degraded (non-AI) notes notice --- */
+.sp-degraded {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  padding: 0.85rem 1rem;
+  margin-bottom: 1.25rem;
+  border: 1px solid var(--warning);
+  border-left-width: 4px;
+  border-radius: var(--radius-md);
+  background: var(--warning-light);
+  color: #7c2d12;
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+.sp-degraded svg { flex: 0 0 auto; margin-top: 2px; color: var(--warning); }
+
+.lib-card-degraded {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin-top: 0.35rem;
+  padding: 0.15rem 0.5rem;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--warning);
+  background: var(--warning-light);
+  color: #92400e;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.dark .sp-degraded {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.55);
+  color: #fde68a;
+}
+.dark .lib-card-degraded {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(245, 158, 11, 0.5);
+  color: #fcd34d;
+}
+
+/* --- On-screen frames embedded in notes (services/frames.py) --- */
+.sp-notes img.sp-frame,
+.sp-intro img.sp-frame {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0.9rem 0;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-card);
+}
+.dark .sp-notes img.sp-frame,
+.dark .sp-intro img.sp-frame {
+  border-color: #334155;
+}
