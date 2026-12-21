@@ -81,6 +81,18 @@
             background: #ffffff;
         }
 
+        /* On-screen frames embedded in the notes (services/frames.py) */
+        img {
+            display: block;
+            max-width: 100%;
+            height: auto;
+            margin: 10px 0;
+            border: 1px solid #cbd5e1;
+            border-radius: 8px;
+            page-break-inside: avoid;
+            break-inside: avoid;
+        }
+
         /* Top Header & Titles */
         h1 {
             color: #0f172a;
@@ -330,6 +342,563 @@
             margin: 14px 0;
             border-radius: 6px;
             font-style: italic;
+        }
+
+        /* ---------- Presentation layer (utils/notes_style.py) ---------- */
+        :root {
+            --ink: #0f172a;
+            --ink-soft: #334155;
+            --muted: #64748b;
+            --line: #e2e8f0;
+            --accent: #4f46e5;
+            --accent-soft: #eef2ff;
+            --teal: #0d9488;
+            --amber: #b45309;
+            --amber-soft: #fffbeb;
+        }
+
+        body {
+            background: #ffffff;
+        }
+
+        /* Cover */
+        .cover {
+            background: linear-gradient(135deg, #eef2ff 0%, #f8fafc 60%, #ecfeff 100%);
+            border: 1px solid #dbe3f5;
+            border-radius: 14px;
+            padding: 18px 20px 16px;
+            margin-bottom: 18px;
+            page-break-inside: avoid;
+            break-inside: avoid;
+        }
+
+        .cover-kicker {
+            font-size: 10px;
+            letter-spacing: 1.6px;
+            text-transform: uppercase;
+            color: var(--accent);
+            font-weight: 700;
+            margin-bottom: 6px;
+        }
+
+        .cover-title {
+            border: none;
+            padding: 0;
+            margin: 0 0 10px;
+            font-size: 27px;
+            line-height: 1.2;
+            color: var(--ink);
+            letter-spacing: -0.6px;
+        }
+
+        .cover-icon {
+            font-size: 24px;
+            margin-right: 4px;
+        }
+
+        .cover-chips {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin-bottom: 10px;
+        }
+
+        .chip {
+            background: #ffffff;
+            border: 1px solid #dbe3f5;
+            border-radius: 999px;
+            padding: 3px 10px;
+            font-size: 10.5px;
+            font-weight: 600;
+            color: var(--ink-soft);
+            white-space: nowrap;
+        }
+
+        .cover-hint {
+            font-size: 11px;
+            color: var(--muted);
+            border-top: 1px dashed #dbe3f5;
+            padding-top: 8px;
+        }
+
+        /* Overview card */
+        .overview-card {
+            border: 1px solid #dbe3f5;
+            border-left: 4px solid var(--accent);
+            background: #f8faff;
+            border-radius: 10px;
+            padding: 10px 14px;
+            margin: 0 0 16px;
+            page-break-inside: avoid;
+            break-inside: avoid;
+        }
+
+        .overview-label {
+            font-size: 10px;
+            letter-spacing: 1.2px;
+            text-transform: uppercase;
+            color: var(--accent);
+            font-weight: 700;
+            margin-bottom: 4px;
+        }
+
+        .overview-body {
+            font-size: 13px;
+            color: var(--ink);
+            font-style: normal;
+            line-height: 1.5;
+        }
+
+        .overview-body blockquote,
+        .overview-card blockquote {
+            border: none;
+            background: none;
+            padding: 0;
+            margin: 0;
+            font-style: normal;
+        }
+
+        /* Topic cards */
+        .topic-card {
+            border: 1px solid var(--line);
+            border-radius: 12px;
+            padding: 0 0 6px;
+            margin: 0 0 14px;
+            overflow: hidden;
+            page-break-inside: auto;
+            break-inside: auto;
+        }
+
+        .topic-band {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            background: linear-gradient(90deg, #eef2ff 0%, #f5f3ff 100%);
+            border-bottom: 1px solid #e0e7ff;
+            padding: 8px 12px;
+            page-break-after: avoid;
+            break-after: avoid;
+        }
+
+        .topic-num {
+            background: var(--accent);
+            color: #ffffff;
+            font-size: 10.5px;
+            font-weight: 700;
+            border-radius: 6px;
+            padding: 2px 6px;
+            letter-spacing: 0.5px;
+        }
+
+        .topic-name {
+            font-size: 15px;
+            font-weight: 700;
+            color: #312e81;
+            flex: 1;
+        }
+
+        .topic-time {
+            font-size: 10.5px;
+            font-weight: 700;
+            color: var(--accent);
+            background: #ffffff;
+            border: 1px solid #dbe3f5;
+            border-radius: 999px;
+            padding: 2px 8px;
+            white-space: nowrap;
+        }
+
+        .topic-card ul {
+            padding-left: 16px;
+            padding-right: 12px;
+            margin: 8px 0 4px;
+        }
+
+        .topic-card li {
+            margin-bottom: 5px;
+            line-height: 1.45;
+            color: var(--ink);
+        }
+
+        /* Tags on a point */
+        .tag {
+            display: inline-block;
+            font-size: 8.5px;
+            letter-spacing: 0.8px;
+            text-transform: uppercase;
+            font-weight: 700;
+            border-radius: 4px;
+            padding: 1px 5px;
+            margin-right: 5px;
+            vertical-align: 1px;
+        }
+
+        .tag-def {
+            background: #e0e7ff;
+            color: #3730a3;
+        }
+
+        .tag-exam {
+            background: var(--amber-soft);
+            color: var(--amber);
+            border: 1px solid #fde68a;
+        }
+
+        /* Practice test: the stem, the options, and the answer key */
+        .q-stem {
+            font-size: 11.5px;
+            font-weight: 600;
+            color: #1e1b4b;
+            margin: 10px 12px 6px;
+        }
+
+        .q-options {
+            list-style: none;
+            margin: 0 12px 10px;
+            padding: 0;
+        }
+
+        .q-options li {
+            margin: 4px 0;
+            padding: 5px 8px;
+            border: 1px solid #e6ecf8;
+            border-radius: 7px;
+            font-size: 10.5px;
+            line-height: 1.4;
+        }
+
+        .opt-letter {
+            display: inline-block;
+            width: 16px;
+            height: 16px;
+            line-height: 16px;
+            text-align: center;
+            border-radius: 999px;
+            background: var(--accent-soft);
+            color: var(--accent);
+            font-size: 9px;
+            font-weight: 700;
+            margin-right: 6px;
+        }
+
+        .q-key li {
+            break-inside: avoid;
+            page-break-inside: avoid;
+            margin-bottom: 8px;
+            font-size: 10px;
+            line-height: 1.45;
+        }
+
+        .key-why {
+            color: var(--muted);
+        }
+
+        /* Point markers: one emoji per kind of point, pinned to normal weight
+           so a colour-emoji font can render it inside a bold context. */
+        .topic-card li.li-marker {
+            list-style: none;
+            margin-left: -6px;
+        }
+
+        .pm {
+            display: inline-block;
+            width: 14px;
+            margin-right: 3px;
+            font-size: 10px;
+            font-weight: 400 !important;
+            font-family: "Noto Color Emoji", "Apple Color Emoji", "Segoe UI Emoji",
+                "Segoe UI Symbol", "Noto Emoji", sans-serif;
+            vertical-align: -1px;
+        }
+
+        /* Marker-pen highlight: a soft band behind the words, not a colour. */
+        mark.hl {
+            background: linear-gradient(180deg, transparent 6%, #fef08a 6%, #fef08a 94%, transparent 94%);
+            color: inherit;
+            padding: 0 2px;
+            border-radius: 2px;
+            box-decoration-break: clone;
+            -webkit-box-decoration-break: clone;
+        }
+
+        .topic-card li.li-warn {
+            background: #fff7ed;
+            border-left: 3px solid #fb923c;
+        }
+
+        .tag-ex {
+            background: #ecfeff;
+            color: #0e7490;
+            border: 1px solid #a5f3fc;
+        }
+
+        /* Cue chip */
+        .cue {
+            display: inline-block;
+            font-size: 9.5px;
+            font-weight: 700;
+            color: var(--teal);
+            background: #ecfdf5;
+            border: 1px solid #ccfbf1;
+            border-radius: 4px;
+            padding: 0 4px;
+            white-space: nowrap;
+        }
+
+        .cue-inline {
+            vertical-align: 0;
+        }
+
+        /* Key terms */
+        strong.term {
+            color: #4338ca;
+            font-weight: 700;
+        }
+
+        /* Diagrams keep their own card */
+        .topic-card h3 {
+            margin: 10px 12px 2px;
+        }
+
+        .topic-card img {
+            margin: 6px 12px 10px;
+        }
+
+        .topic-card p {
+            padding: 0 12px;
+        }
+
+        /* Quick revision page */
+        .revision {
+            page-break-before: always;
+            break-before: page;
+        }
+
+        .revision-kicker {
+            font-size: 10px;
+            letter-spacing: 1.6px;
+            text-transform: uppercase;
+            color: var(--teal);
+            font-weight: 700;
+            margin-bottom: 4px;
+        }
+
+        .revision-title {
+            background: none;
+            border: none;
+            border-bottom: 3px solid var(--teal);
+            border-radius: 0;
+            color: var(--ink);
+            font-size: 22px;
+            padding: 0 0 6px;
+            margin: 0 0 14px;
+        }
+
+        .revision-table th {
+            background: var(--teal);
+            border-color: var(--teal);
+        }
+
+        .revision-table td {
+            font-size: 11px;
+        }
+
+        .revision-table .rv-sec {
+            font-weight: 700;
+            color: var(--ink);
+            width: 34%;
+        }
+
+        .revision-table .rv-time {
+            font-weight: 700;
+            color: var(--teal);
+            white-space: nowrap;
+            width: 10%;
+        }
+
+        .revision-table .rv-count {
+            width: 8%;
+            text-align: center;
+        }
+
+        .revision-table .rv-cues {
+            color: var(--ink-soft);
+            font-size: 10px;
+            letter-spacing: 0.2px;
+        }
+
+        .revision-note {
+            font-size: 10px;
+            color: var(--muted);
+            margin-top: 8px;
+        }
+
+        /* Figure drawn from the lecture's own words (utils/lecture_diagram.py) */
+        .lecture-figure {
+            margin: 8px 10px;
+            padding: 9px 12px;
+            border: 1px solid #dbe3f5;
+            border-radius: 12px;
+            background: #fbfcff;
+            page-break-inside: avoid;
+            break-inside: avoid;
+        }
+
+        .dg-title {
+            font-size: 10px;
+            letter-spacing: 1.4px;
+            text-transform: uppercase;
+            color: var(--accent);
+            font-weight: 700;
+            margin-bottom: 7px;
+            text-align: center;
+        }
+
+        .dg-stack {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        .dg-box {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            min-width: 62%;
+            justify-content: center;
+            background: #ffffff;
+            border: 1.5px solid #c7d2fe;
+            border-radius: 9px;
+            padding: 3px 12px;
+            box-shadow: 0 1px 0 #eef2ff;
+        }
+
+        .dg-num {
+            background: var(--accent-soft);
+            color: var(--accent);
+            font-size: 9.5px;
+            font-weight: 700;
+            border-radius: 999px;
+            padding: 1px 6px;
+        }
+
+        .dg-label {
+            font-size: 11px;
+            font-weight: 600;
+            color: #1e1b4b;
+        }
+
+        .dg-arrow {
+            height: 8px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .dg-arrow span {
+            width: 0;
+            height: 0;
+            border-left: 6px solid transparent;
+            border-right: 6px solid transparent;
+            border-top: 7px solid #a5b4fc;
+        }
+
+        .dg-caption {
+            margin-top: 7px;
+            font-size: 10.5px;
+            color: var(--muted);
+            text-align: center;
+            font-style: italic;
+        }
+
+        .rv-block {
+            margin-top: 16px;
+            page-break-inside: avoid;
+            break-inside: avoid;
+        }
+
+        .rv-block-title {
+            font-size: 12px;
+            font-weight: 700;
+            color: var(--ink);
+            margin-bottom: 6px;
+        }
+
+        .rv-block ul {
+            padding-left: 16px;
+            margin: 0;
+        }
+
+        .rv-block li {
+            font-size: 11px;
+            margin-bottom: 5px;
+            color: var(--ink-soft);
+            line-height: 1.4;
+        }
+
+        .rv-where {
+            display: inline-block;
+            font-size: 9px;
+            font-weight: 700;
+            letter-spacing: 0.6px;
+            text-transform: uppercase;
+            color: var(--accent);
+            background: var(--accent-soft);
+            border-radius: 4px;
+            padding: 1px 5px;
+            margin-right: 5px;
+        }
+
+        .rv-columns {
+            display: flex;
+            gap: 14px;
+            align-items: flex-start;
+        }
+
+        .rv-columns .rv-block {
+            flex: 1 1 0;
+            margin-top: 12px;
+        }
+
+        .rv-columns .rv-block li {
+            font-size: 10px;
+            line-height: 1.35;
+            margin-bottom: 4px;
+        }
+
+        /* A definition or an exam point reads as a small callout, in place */
+        .topic-card li.li-def,
+        .topic-card li.li-example,
+        .topic-card li.li-warn,
+        .topic-card li.li-exam {
+            list-style: none;
+            margin-left: -12px;
+            padding: 6px 10px 6px 12px;
+            border-radius: 8px;
+        }
+
+        .topic-card li.li-def {
+            background: #f5f7ff;
+            border-left: 3px solid #a5b4fc;
+        }
+
+        .topic-card li.li-exam {
+            background: #fffdf5;
+            border-left: 3px solid #fcd34d;
+        }
+
+        .topic-card li.li-example {
+            background: #f7fdfd;
+            border-left: 3px solid #67e8f9;
+        }
+
+        /* Colour-emoji fonts have a single weight: never let a bold parent
+           turn an emoji into an empty glyph in the printed PDF. */
+        .emo {
+            font-weight: 400 !important;
+            font-style: normal !important;
+            font-family: "Noto Color Emoji", "Apple Color Emoji", "Segoe UI Emoji",
+                "Segoe UI Symbol", "Noto Emoji", sans-serif;
         }
     </style>
 </head>

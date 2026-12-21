@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Clock, ArrowRight, PlayCircle, FileText, HelpCircle, Layers, ExternalLink } from 'lucide-react';
+import { Clock, ArrowRight, PlayCircle, FileText, HelpCircle, Layers, ExternalLink, AlertTriangle } from 'lucide-react';
 import { youtubeThumb, formatWhen } from '@/features/dashboard/lib/recentLectures';
 import { youtubeWatchUrl } from './lib/library';
 
@@ -46,6 +46,12 @@ export default function LectureCard({ item, onOpen }) {
 
         <div className="lib-card-body">
           <h3 className="lib-card-title lai-line-clamp-2">{title}</h3>
+
+          {item.degraded && (
+            <span className="lib-card-degraded" title="Notes came from the non-AI fallback">
+              <AlertTriangle size={11} /> Degraded notes
+            </span>
+          )}
 
           <span className="lib-card-meta">
             <Clock size={12} /> {formatWhen(item)}

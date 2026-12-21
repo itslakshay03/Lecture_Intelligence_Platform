@@ -5,6 +5,7 @@ import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import { ExternalLink } from 'lucide-react';
 import MermaidRenderer from '@/components/MermaidRenderer';
+import { resolveMediaUrl } from '@/api/client';
 import CodeBlock from './CodeBlock';
 import { matchCallout, slugify, stripLeadingEmoji } from './lib/notes';
 
@@ -107,6 +108,17 @@ const components = {
   },
 
   h4: ({ children }) => <h4 className="sp-h4">{children}</h4>,
+
+  // On-screen frames from the lecture are served by the backend under /frames.
+  img: ({ src, alt, title }) => (
+    <img
+      className="sp-frame"
+      src={resolveMediaUrl(src)}
+      alt={alt || 'Frame from the lecture'}
+      title={title || alt || ''}
+      loading="lazy"
+    />
+  ),
 
   table: ({ children }) => (
     <div className="sp-table-wrap">

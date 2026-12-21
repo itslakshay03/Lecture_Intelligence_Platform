@@ -103,53 +103,15 @@
   "flashcards": [
     {
       "id": "fc-1",
-      "front": "What is 1984?",
-      "back": "The **OSI (Open Systems Interconnection) Model** is a foundational framework in computer networking developed by the **ISO (International Organization for Standardization)** in **1984**."
+      "front": "What does the lecture explain about Fundamentals of OSI Model?",
+      "back": "Software Layers (Upper Layers): Application, Presentation, and Session layers. Heart of OSI: Transport Layer (acts as the interface between software and hardware layers).",
+      "topic": "Fundamentals of OSI Model"
     },
     {
       "id": "fc-2",
-      "front": "What is 7-Layer Architecture?",
-      "back": "**7-Layer Architecture**: Every layer performs a distinct, dedicated functionality."
-    },
-    {
-      "id": "fc-3",
-      "front": "What is Collaborative Functionality?",
-      "back": "**Collaborative Functionality**: All seven layers work together sequentially to transmit data across networks worldwide."
-    },
-    {
-      "id": "fc-4",
-      "front": "What is Software Layers (Upper Layers)?",
-      "back": "* **Software Layers (Upper Layers)**: Application, Presentation, and Session layers."
-    },
-    {
-      "id": "fc-5",
-      "front": "What is Heart of OSI?",
-      "back": "* **Heart of OSI**: Transport Layer (acts as the interface between software and hardware layers)."
-    },
-    {
-      "id": "fc-6",
-      "front": "What is Hardware Layers (Lower Layers)?",
-      "back": "* **Hardware Layers (Lower Layers)**: Network, Data Link, and Physical layers."
-    },
-    {
-      "id": "fc-7",
-      "front": "What is Function?",
-      "back": "* **Function**: Serves as the direct interface between the user/application and the network."
-    },
-    {
-      "id": "fc-8",
-      "front": "What is Protocols & Usage?",
-      "back": "* **Protocols & Usage**: Protocols operate here to handle user actions (e."
-    },
-    {
-      "id": "fc-9",
-      "front": "What is HTTP?",
-      "back": ", **HTTP** for browsing via Google Chrome, messaging apps like WhatsApp, or file transfer protocols)."
-    },
-    {
-      "id": "fc-10",
-      "front": "What is Data Translation?",
-      "back": "* **Data Translation**: Converts data into a format readable by the receiver (e."
+      "front": "What does the lecture explain about Detailed Breakdown of the 7 Layers?",
+      "back": "Function: Serves as the direct interface between the user/application and the network. Protocols & Usage: Protocols operate here to handle user actions (e.g., HTTP for browsing via Google Chrome, messaging apps like WhatsApp, or file transfer protocols).",
+      "topic": "Detailed Breakdown of the 7 Layers"
     }
   ],
   "revision_plan": [
@@ -227,5 +189,7 @@
         "answer": "Explained in Summary of Layer Data Units. "
       }
     ]
-  }
+  },
+  "flashcard_backfill_version": 2,
+  "flashcard_generation_version": 2
 }

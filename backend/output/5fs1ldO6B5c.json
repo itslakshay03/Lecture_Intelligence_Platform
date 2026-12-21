@@ -124,53 +124,15 @@
   "flashcards": [
     {
       "id": "fc-1",
-      "front": "What is Three Schema Architecture?",
-      "back": "The **Three Schema Architecture** (also known as the **Three Levels of Abstraction**) was introduced in 1970 to separate user applications from the physical database."
+      "front": "What does the lecture explain about Schema and Data Abstraction?",
+      "back": "Schema: The structure or layout used to store data (e.g., defining tables, columns, rows, and data types such as 2-byte or 4-byte integers). Data Abstraction: Hiding complex physical storage details from users while still providing seamless access to their data.",
+      "topic": "Schema and Data Abstraction"
     },
     {
       "id": "fc-2",
-      "front": "What is Three Levels of Abstraction?",
-      "back": "The **Three Schema Architecture** (also known as the **Three Levels of Abstraction**) was introduced in 1970 to separate user applications from the physical database."
-    },
-    {
-      "id": "fc-3",
-      "front": "What is Data Abstraction?",
-      "back": "Its primary objective is to achieve **Data Abstraction** and **Data Independence**, ensuring users can access data without needing to know where or how it is physically stored."
-    },
-    {
-      "id": "fc-4",
-      "front": "What is Data Independence?",
-      "back": "Its primary objective is to achieve **Data Abstraction** and **Data Independence**, ensuring users can access data without needing to know where or how it is physically stored."
-    },
-    {
-      "id": "fc-5",
-      "front": "What is Schema?",
-      "back": "* **Schema**: The structure or layout used to store data (e."
-    },
-    {
-      "id": "fc-6",
-      "front": "What is Gmail?",
-      "back": "* *Example*: In **Gmail**, users access photos and emails without knowing the exact physical storage location (e."
-    },
-    {
-      "id": "fc-7",
-      "front": "What is Definition?",
-      "back": "* **Definition**: Represents how individual users view and interact with the data through front-end applications."
-    },
-    {
-      "id": "fc-8",
-      "front": "What is Function?",
-      "back": "* **Function**: Provides customized views based on user roles and **authorization** to ensure security."
-    },
-    {
-      "id": "fc-9",
-      "front": "What is authorization?",
-      "back": "* **Function**: Provides customized views based on user roles and **authorization** to ensure security."
-    },
-    {
-      "id": "fc-10",
-      "front": "What is Student View?",
-      "back": "* **Student View**: Can view marks, attendance, and paid fee structures (read-only authorization)."
+      "front": "What does the lecture explain about The Three Levels of Architecture?",
+      "back": "Represents how individual users view and interact with the data through front-end applications. Function: Provides customized views based on user roles and authorization to ensure security.",
+      "topic": "The Three Levels of Architecture"
     }
   ],
   "revision_plan": [
@@ -248,5 +210,7 @@
         "answer": "Explained in Summary of Architecture Levels. "
       }
     ]
-  }
+  },
+  "flashcard_backfill_version": 2,
+  "flashcard_generation_version": 2
 }

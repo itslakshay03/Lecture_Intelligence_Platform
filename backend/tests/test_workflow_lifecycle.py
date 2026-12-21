@@ -73,7 +73,7 @@ def fake_pipeline(monkeypatch, tmp_path):
             metadata["model_name_used"] = "fake-model-for-tests"
         return FAKE_MD
 
-    def fake_generate_pdf(notes, output_path):
+    def fake_generate_pdf(notes, output_path, image_resolver=None, study_pack=None):
         seen["pdf_notes"] = notes
         with open(output_path, "wb") as f:
             f.write(b"%PDF-1.4 fake\n")
@@ -173,7 +173,7 @@ def test_ai_stage_unexpected_exception_marks_failed(fake_pipeline, monkeypatch):
 
 
 def test_pdf_stage_failure_marks_failed(fake_pipeline, monkeypatch):
-    def boom(notes, output_path):
+    def boom(notes, output_path, image_resolver=None, study_pack=None):
         raise OSError("playwright/chromium not available")
     monkeypatch.setattr(main, "generate_pdf", boom)
     tid = str(uuid.uuid4())

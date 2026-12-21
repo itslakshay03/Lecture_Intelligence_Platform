@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FileText, Clock } from 'lucide-react';
+import { FileText, Clock, AlertTriangle } from 'lucide-react';
 import EmptyState from '@/components/ui/EmptyState';
 import useMediaQuery from '@/hooks/useMediaQuery';
 import MarkdownBody from './MarkdownBody';
@@ -94,6 +94,17 @@ export default function NotesWorkspace({ studyPack, taskId, onSeek, fontSize = 1
               <Clock size={12} /> {readingMinutes} min read
             </span>
           </div>
+
+          {studyPack?.degraded && (
+            <div className="sp-degraded" role="status">
+              <AlertTriangle size={16} />
+              <div>
+                <strong>Degraded notes.</strong>{' '}
+                {studyPack.degraded_notice
+                  || 'The AI notes model did not respond, so this is a raw transcript extract rather than structured notes. Regenerate this lecture before studying from it.'}
+              </div>
+            </div>
+          )}
 
           {isNarrow && toc.length >= 2 && (
             <div style={{ marginBottom: '1.25rem' }}>

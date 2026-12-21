@@ -165,53 +165,21 @@
   "flashcards": [
     {
       "id": "fc-1",
-      "front": "What is non-preemptive vs. preemptive?",
-      "back": "While both reduce CPU downtime, they differ critically in their execution control (**non-preemptive vs. preemptive**) and their main optimization target (**CPU idleness vs."
+      "front": "What does the lecture explain about Multi-Programmed Operating System?",
+      "back": "Execution Style: Generally non-preemptive. When a process (e.g., P1) is allocated to the CPU, the CPU executes it completely before moving on to P2, P3, or P4. I/O Interrupt Handling: If a process explicitly requires an Input/Output (I/O) operation (such as accessing a device or reading a file), it voluntarily leaves the CPU. The OS then immediately assigns another ready process from RAM to the CPU.",
+      "topic": "Multi-Programmed Operating System"
     },
     {
       "id": "fc-2",
-      "front": "What is CPU idleness vs. response time?",
-      "back": "preemptive**) and their main optimization target (**CPU idleness vs. response time**)."
+      "front": "What does the lecture explain about Multi-Tasking (Time-Sharing) Operating System?",
+      "back": "Execution Style: Preemptive. The OS sets a predetermined time interval for process execution. Time Slicing Logic: The CPU runs a process for the designated time interval. If the process finishes within that time, it exits; otherwise, the OS preempts (interrupts) it, reschedules it for future execution, and switches to the next process (P1 \u2192 P2 \u2192 P3 \u2192 P4).",
+      "topic": "Multi-Tasking (Time-Sharing) Operating System"
     },
     {
       "id": "fc-3",
-      "front": "What is Execution Style?",
-      "back": "* **Execution Style**: Generally **non-preemptive**."
-    },
-    {
-      "id": "fc-4",
-      "front": "What is non-preemptive?",
-      "back": "* **Execution Style**: Generally **non-preemptive**."
-    },
-    {
-      "id": "fc-5",
-      "front": "What is I/O Interrupt Handling?",
-      "back": "* **I/O Interrupt Handling**: If a process explicitly requires an **Input/Output (I/O) operation** (such as accessing a device or reading a file), it voluntarily leaves the CPU."
-    },
-    {
-      "id": "fc-6",
-      "front": "What is Input/Output (I/O) operation?",
-      "back": "* **I/O Interrupt Handling**: If a process explicitly requires an **Input/Output (I/O) operation** (such as accessing a device or reading a file), it voluntarily leaves the CPU."
-    },
-    {
-      "id": "fc-7",
-      "front": "What is Primary Focus?",
-      "back": "* **Primary Focus**: **Minimizing CPU Idleness**."
-    },
-    {
-      "id": "fc-8",
-      "front": "What is Minimizing CPU Idleness?",
-      "back": "* **Primary Focus**: **Minimizing CPU Idleness**."
-    },
-    {
-      "id": "fc-9",
-      "front": "What is Preemptive?",
-      "back": "* **Execution Style**: **Preemptive**."
-    },
-    {
-      "id": "fc-10",
-      "front": "What is Time Slicing Logic?",
-      "back": "* **Time Slicing Logic**: The CPU runs a process for the designated time interval."
+      "front": "What does the lecture explain about Classroom Example (Lecture Illustration)?",
+      "back": "Result: Student 10 receives a response after a very long wait time. Result: Teacher reaches Student 10 much faster, then cycles back to solve remaining questions.",
+      "topic": "Classroom Example (Lecture Illustration)"
     }
   ],
   "revision_plan": [
@@ -304,5 +272,7 @@
         "answer": "Result: Student 10 receives a response after a very long wait time. Result: Teacher reaches Student 10 much faster, then cycles back to solve remaining questions."
       }
     ]
-  }
+  },
+  "flashcard_backfill_version": 2,
+  "flashcard_generation_version": 2
 }

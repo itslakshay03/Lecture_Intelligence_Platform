@@ -1,10 +1,19 @@
 import re
 import markdown
+from typing import Callable, Optional
 
-def convert_markdown_to_html(markdown_text: str) -> str:
+def convert_markdown_to_html(
+    markdown_text: str,
+    image_resolver: Optional[Callable[[str], Optional[str]]] = None,
+    study_pack: Optional[dict] = None,
+) -> str:
     """
     Converts Markdown study notes into styled HTML with custom callout boxes,
     formatted tables, MathJax formulas, and Mermaid diagram containers.
+
+    `image_resolver` (optional) rewrites image sources before the HTML is rendered
+    to a PDF; the PDF path uses it to inline on-screen frames as data URIs so the
+    document is self-contained and needs no server to display its diagrams.
     """
     # 1. Protect LaTeX inline formulas from markdown processing
     formula_store = []
@@ -31,6 +40,16 @@ def convert_markdown_to_html(markdown_text: str) -> str:
     # 3. Restore stashed LaTeX formulas
     for idx, formula in enumerate(formula_store):
         html = html.replace(f"FORMULA_STASH_{idx}_END", formula)
+
+    # 3b. Inline local images (on-screen frames) when a resolver is supplied.
+    if image_resolver is not None:
+        def _rewrite(match: "re.Match[str]") -> str:
+            resolved = image_resolver(match.group(2))
+            if not resolved:
+                return match.group(0)
+            return f'{match.group(1)}{resolved}{match.group(3)}'
+
+        html = re.sub(r'(<img\b[^>]*?\bsrc=")([^"]+)(")', _rewrite, html)
 
     # 4. Convert paragraphs starting with emojis into structured subheaders or callouts
     html = re.sub(
@@ -75,4 +94,8 @@ def convert_markdown_to_html(markdown_text: str) -> str:
     # 8. Clean up unescaped html entities in mermaid diagrams
     html = html.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
 
-    return html
+    # 9. Presentation: cover block, numbered topic bands, tags, cue chips and the
+    #    quick-revision page. Words and cue times are left exactly as they are.
+    from utils.notes_style import style_notes_html
+
+    return style_notes_html(html, study_pack)

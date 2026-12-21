@@ -55,3 +55,18 @@ DEMO_USER_NAME = os.getenv("DEMO_USER_NAME", "Demo Student")
 DEMO_USER_PASSWORD = os.getenv("DEMO_USER_PASSWORD", "DemoPass123!")
 DEMO_USER_ID = os.getenv("DEMO_USER_ID", "00000000-0000-4000-8000-000000000001")
 AUTO_MIGRATE_LEGACY_TASKS = os.getenv("AUTO_MIGRATE_LEGACY_TASKS", "true").lower() in ("true", "1", "yes")
+
+# ---------------------------------------------------------------------------
+# On-screen frame notes (optional stage). Off by default: with the flag unset the
+# pipeline behaves exactly as before. See services/frames.py.
+# ---------------------------------------------------------------------------
+FRAME_NOTES_ENABLED = os.getenv("FRAME_NOTES_ENABLED", "false").lower() in ("true", "1", "yes")
+FRAME_NOTES_VIDEO_HEIGHT = int(os.getenv("FRAME_NOTES_VIDEO_HEIGHT", "480"))
+FRAME_NOTES_MAX_FRAMES = int(os.getenv("FRAME_NOTES_MAX_FRAMES", "60"))
+FRAME_NOTES_SCENE_THRESHOLD = float(os.getenv("FRAME_NOTES_SCENE_THRESHOLD", "0.30"))
+FRAME_NOTES_MIN_INTERVAL_SECONDS = float(os.getenv("FRAME_NOTES_MIN_INTERVAL_SECONDS", "20"))
+FRAME_NOTES_MIN_GAP_SECONDS = float(os.getenv("FRAME_NOTES_MIN_GAP_SECONDS", "5"))
+FRAME_NOTES_MODEL = os.getenv("FRAME_NOTES_MODEL", "gemini-flash-lite-latest")
+# Off by default: the full frame is what was actually on screen. Cropping to the
+# drawing can cut labels that sit outside the detected box.
+FRAME_NOTES_CROP = os.getenv("FRAME_NOTES_CROP", "false").lower() in ("true", "1", "yes")
