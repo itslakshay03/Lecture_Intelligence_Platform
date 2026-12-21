@@ -15,6 +15,18 @@ export const API_BASE_URL =
 export const AUTH_TOKEN_KEY = 'lectra_auth_token';
 
 /**
+ * Resolves a backend-relative media path (e.g. an on-screen frame at
+ * `/frames/<video>/frame_0003.jpg`) to a URL the browser can load.
+ * Absolute URLs and data URIs are returned untouched.
+ */
+export function resolveMediaUrl(src) {
+  const value = String(src || '').trim();
+  if (!value) return value;
+  if (/^(?:[a-z]+:)?\/\//i.test(value) || value.startsWith('data:')) return value;
+  return `${API_BASE_URL.replace(/\/$/, '')}${value.startsWith('/') ? '' : '/'}${value}`;
+}
+
+/**
  * Token management utilities.
  */
 export function getAuthToken() {
