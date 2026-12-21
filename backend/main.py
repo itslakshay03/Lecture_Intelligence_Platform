@@ -86,6 +86,7 @@ from config import (
     MAX_IN_FLIGHT_PER_USER,
     PASSWORD_RESET_TOKEN_MINUTES,
     EMAIL_VERIFICATION_TOKEN_HOURS,
+    TRANSCRIPT_BACKFILL_ENABLED,
 )
 from services import email_service
 from services.transcript import get_transcript
@@ -1580,7 +1581,9 @@ def get_task_content(
     )
     source_metadata = {}
     from services.task_repository import is_generic_lecture_title
-    if not study_pack.get("channel") or is_generic_lecture_title(study_pack.get("title")):
+    if TRANSCRIPT_BACKFILL_ENABLED and (
+        not study_pack.get("channel") or is_generic_lecture_title(study_pack.get("title"))
+    ):
         from services.transcript import get_video_metadata
         source_metadata = get_video_metadata(video_id)
     before_snapshot = json.dumps(study_pack, sort_keys=True, ensure_ascii=False)
@@ -1588,7 +1591,12 @@ def get_task_content(
     study_pack = ensure_study_pack_flashcards(study_pack)
     study_pack = sanitize_study_pack_display_content(study_pack)
     try:
-        study_pack = repair_study_pack_timestamps(study_pack, video_id)
+        if TRANSCRIPT_BACKFILL_ENABLED:
+            study_pack = repair_study_pack_timestamps(study_pack, video_id)
+        else:
+            # Deployments where YouTube blocks this host: never wait on a
+            # caption fetch for a lecture that is already complete.
+            study_pack = enrich_study_pack_content_map(study_pack)
     except Exception as exc:
         # Keep the study pack usable when YouTube temporarily blocks captions.
         # The absence of a success marker makes a later open retry the repair.

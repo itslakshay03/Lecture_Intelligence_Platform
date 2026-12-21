@@ -74,6 +74,11 @@ MAX_CONCURRENT_LECTURES = max(1, int(os.getenv("MAX_CONCURRENT_LECTURES", "2")))
 # Lectures one account may have queued or processing at the same time.
 MAX_IN_FLIGHT_PER_USER = max(1, int(os.getenv("MAX_IN_FLIGHT_PER_USER", "1")))
 
+# Network backfill for cached study packs (metadata + caption timestamps).
+# On a host whose IP YouTube blocks, these calls only add latency to opening a
+# lecture that is already complete, so production deployments turn them off.
+TRANSCRIPT_BACKFILL_ENABLED = os.getenv("TRANSCRIPT_BACKFILL_ENABLED", "true").lower() in ("true", "1", "yes")
+
 # ---------------------------------------------------------------------------
 # Account emails (password reset, email verification).
 # Brevo's SMTP relay (smtp-relay.brevo.com:587) works here; so does any other
