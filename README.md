@@ -129,6 +129,51 @@ lecture-intelligence-platform/
 
 ---
 
+## Optional: On-Screen Frames (slides and diagrams)
+
+Off by default. When `FRAME_NOTES_ENABLED=true`, each lecture also captures the frames that
+appeared on screen and embeds the real picture in the notes and the PDF, with its timestamp:
+
+1. a low-resolution copy of the video is downloaded with yt-dlp;
+2. ffmpeg extracts scene-change frames, plus an opening frame and a sparse interval fallback;
+3. a vision model transcribes each frame verbatim and reports whether it holds a diagram,
+   table or figure (transcription only — it is not allowed to interpret the subject);
+4. frames with a drawing are stored under `backend/output/frames/<video_id>/` and embedded
+   under the topic they appeared with.
+
+Frames are cached per video, so regenerating a lecture reuses them with no download and no
+API calls. Requires ffmpeg: `pip install imageio-ffmpeg`, or a system ffmpeg, or
+`FRAME_NOTES_FFMPEG=/path/to/ffmpeg`. Every other knob is documented in `backend/.env.example`.
+
+Check the stage on one real lecture before enabling it:
+
+```bash
+cd backend
+python scripts/frames_smoke.py --url "https://www.youtube.com/watch?v=XXXXXXXXXXX"
+```
+
+It prints the download/extraction/vision timings and token usage, and writes
+`frames_demo/preview.html` showing each frame with the text the model read from it.
+
+---
+
+## Generate notes from the command line
+
+No server and no frontend needed:
+
+```bash
+cd backend
+python scripts/make_notes.py "https://youtu.be/XXXXXXXXXXX"
+```
+
+It runs the same stages as the worker (transcript → extractive notes → optional frames →
+study pack → PDF), using the key in `backend/.env`, and writes `notes_out/<video_id>.md`,
+`notes_out/<video_id>.json` and `notes_out/<video_id>.pdf`. The summary prints the
+timestamp audit and the path of every diagram frame that was embedded. Useful flags:
+`--frames` (force the on-screen stage on for this run), `--no-frames`, `--no-pdf`, `--out DIR`, `--json`.
+
+---
+
 ## Running Automated Tests
 
 Run the full backend test suite (92 tests covering API contracts, timestamp bounding, URL parsing, and task state machines):
