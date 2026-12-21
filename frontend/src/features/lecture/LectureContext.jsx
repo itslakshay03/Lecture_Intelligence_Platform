@@ -44,6 +44,9 @@ export function normalizeLecture(item) {
     created_at: isoString,
     hasPdf: Boolean(item.has_pdf ?? item.hasPdf),
     has_pdf: Boolean(item.has_pdf ?? item.hasPdf),
+    // True when the notes came from the non-AI fallback. Surfaced so the UI can
+    // never present a degraded pack as a normal one.
+    degraded: Boolean(item.degraded),
     resources: Array.isArray(item.resources) && item.resources.length > 0
       ? item.resources
       : (item.status === 'completed' ? ['notes', 'quiz', 'flashcards', 'revision', 'interview'] : []),
