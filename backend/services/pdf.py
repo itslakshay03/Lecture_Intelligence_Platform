@@ -2,6 +2,7 @@ import os
 import sys
 import asyncio
 from pathlib import Path
+from typing import Callable, Optional
 from utils.markdown_to_html import convert_markdown_to_html
 from playwright.sync_api import sync_playwright
 
@@ -80,11 +81,20 @@ with sync_playwright() as p:
                 pass
 
 
-def generate_pdf(notes, output_path: str):
+def generate_pdf(
+    notes,
+    output_path: str,
+    image_resolver: Optional[Callable[[str], Optional[str]]] = None,
+    study_pack: Optional[dict] = None,
+):
     """
     Converts markdown notes to HTML template and calls Playwright PDF rendering engine.
+
+    `image_resolver` inlines on-screen frame images so the PDF is self-contained.
     """
-    html_notes = convert_markdown_to_html(notes)
+    html_notes = convert_markdown_to_html(
+        notes, image_resolver=image_resolver, study_pack=study_pack
+    )
     
     # Load Template using an absolute path context
     template_path = BASE_DIR / "templates" / "notes_template.html"

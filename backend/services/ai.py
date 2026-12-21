@@ -1,13 +1,15 @@
 import os
 import re
 import json
+import math
 import time
 import logging
 import google.generativeai as genai
 from google.api_core.exceptions import ResourceExhausted, DeadlineExceeded, GoogleAPIError
 
-from prompts.smart import SMART_PROMPT
-from prompts.json_extractor import JSON_EXTRACTOR_PROMPT
+from prompts.smart import PROMPT_VERSION, SMART_PROMPT
+from prompts.written import WRITTEN_NOTES_PROMPT, PROMPT_VERSION as WRITTEN_PROMPT_VERSION
+from utils.notes_grounding import audit_written_notes
 
 # Structured logger for AI service
 logger = logging.getLogger("ai_service")
@@ -127,6 +129,10 @@ def _generate_with_fallback(
                 logger.info(f"{operation_label} SUCCESS: Model '{model_name}' ({key_label}).")
                 if metadata is not None:
                     metadata["model_name_used"] = model_name
+                    usage = getattr(response, "usage_metadata", None)
+                    if usage is not None:
+                        metadata["input_tokens"] = int(getattr(usage, "prompt_token_count", 0) or 0)
+                        metadata["output_tokens"] = int(getattr(usage, "candidates_token_count", 0) or 0)
                 return text_content
 
             except (DeadlineExceeded, ResourceExhausted, ValueError, GoogleAPIError, Exception) as e:
@@ -349,27 +355,61 @@ def _clean_transcript_filler(text: str) -> str:
         cleaned = re.sub(pattern, "", cleaned)
     return " ".join(cleaned.split())
 
+DEGRADED_NOTICE = (
+    "> ⚠️ **Degraded notes — not AI-structured.** The AI notes model did not respond, so "
+    "this file is a raw extract of the lecture transcript rather than the usual "
+    "structured notes. Regenerate this lecture before studying from it."
+)
+
+
+def _cue_chunks(clean_text: str) -> list[tuple[str, str]]:
+    """Splits a timestamped transcript into (cue, sentence) pairs.
+
+    The transcript carries `[⏱ MM:SS]` markers. Keeping each sentence with the
+    cue it came from is what lets even a degraded extract produce grounded
+    timestamps instead of untimed bullets.
+    """
+    pieces = re.split(r"\[\s*(?:\u23f1\ufe0f?\s*)?(\d{1,2}:\d{2}(?::\d{2})?)\s*\]", clean_text)
+    chunks: list[tuple[str, str]] = []
+    marker = ""
+    for index, piece in enumerate(pieces):
+        if index % 2 == 1:
+            marker = piece
+            continue
+        for sentence in piece.split("."):
+            sentence = " ".join(sentence.split()).strip()
+            if len(sentence) > 15:
+                chunks.append((marker, sentence))
+    return chunks
+
+
 def _generate_offline_notes(transcript_text: str, target_pages: str) -> str:
     """
-    Local conceptual study guide engine fallback.
-    Generates clean, technical study notes by extracting actual concepts and facts from transcript text.
-    Adapts layout dynamically based on detected lecture topics (Process/Thread, DBMS/Architecture, Algorithm, Coding).
+    Local extractive fallback used only when the AI model is unavailable.
+    Emits the transcript's own sentences as bullets under chronological headings,
+    keeps each bullet's cue marker so timestamps stay grounded, and marks the
+    result as degraded so a fallback can never pass for normal notes.
     """
-    logger.info("Building clean student-friendly study notes via local conceptual engine...")
+    logger.warning("Building degraded transcript-extract notes via local fallback engine...")
     clean_text = _clean_transcript_filler(transcript_text)
-    sentences = [s.strip() for s in clean_text.replace("\n", " ").split(".") if len(s.strip()) > 15]
-    
-    if not sentences:
-        return "# 📘 Lecture Study Notes\n\nNo detailed transcript text available to format."
+    chunks = _cue_chunks(clean_text)
+
+    if not chunks:
+        return (
+            f"{DEGRADED_NOTICE}\n\n"
+            "# 📘 Lecture Study Notes\n\nNo detailed transcript text available to format."
+        )
 
     # Never select canned notes from a keyword appearing anywhere in a long
     # transcript. That previously turned a Cloud Computing lecture into DBMS
     # notes merely because it mentioned databases and file systems once.
     # Offline output is now extractive: every displayed fact comes from this
     # request's transcript.
-    title_sent = sentences[0]
-    clean_title = re.sub(r"(?i)^(in this|today|we will|so|now)\s*", "", title_sent).strip()
+    first_cue, first_sentence = chunks[0]
+    clean_title = re.sub(r"(?i)^(in this|today|we will|so|now)\s*", "", first_sentence).strip()
     doc_lines = [
+        DEGRADED_NOTICE,
+        "",
         f"# 📘 {clean_title[:72].capitalize()}",
         "",
         "### 📌 Overview",
@@ -379,77 +419,65 @@ def _generate_offline_notes(transcript_text: str, target_pages: str) -> str:
         "",
     ]
 
-    section_count = min(8, max(2, len(sentences) // 12))
-    chunk_size = max(1, len(sentences) // section_count)
-    for section_index in range(section_count):
-        chunk = sentences[section_index * chunk_size:(section_index + 1) * chunk_size]
-        if not chunk:
+    section_count = min(8, max(2, len(chunks) // 12))
+    # Round the section size up so the final section is not silently dropped.
+    per_section = max(1, math.ceil(len(chunks) / section_count))
+    for start in range(0, len(chunks), per_section):
+        section = chunks[start:start + per_section]
+        if not section:
             continue
         # Sample within each chronological chunk so long lectures remain
         # represented from beginning to end without importing outside facts.
-        sample_step = max(1, len(chunk) // 6)
-        sampled = chunk[::sample_step][:6]
-        heading = re.sub(r"(?i)^(so|now|and|in|the)\s*", "", sampled[0]).strip()
-        doc_lines.extend([f"## ⚙️ {heading[:60].capitalize()}", ""])
-        doc_lines.extend(f"- **Key Fact**: {sentence}." for sentence in sampled)
+        sample_step = max(1, len(section) // 6)
+        sampled = section[::sample_step][:6]
+        heading = re.sub(r"(?i)^(so|now|and|in|the)\s*", "", sampled[0][1]).strip()
+        section_cue = next((cue for cue, _ in section if cue), "")
+        doc_lines.append(f"## ⚙️ {heading[:60].capitalize()}")
+        if section_cue:
+            doc_lines.append(f"<!-- lectra-start: {section_cue} -->")
         doc_lines.append("")
+        for cue, sentence in sampled:
+            suffix = f" [{cue}]" if cue else ""
+            doc_lines.append(f"- **Key Fact**: {sentence}.{suffix}")
 
     return "\n".join(doc_lines)
 
-def _validate_extracted_knowledge(data: dict) -> dict:
+
+def _validate_written_notes(notes_text: str) -> str:
+    """Cleanup for written notes.
+
+    Written points are complete sentences, so the extractive repairs (joining a
+    bullet cut mid-sentence, dropping near-duplicates, filtering the channel
+    plug) do not apply: they would merge two ideas into one point or delete a
+    legitimate sentence. Only per-line tidying is done here, and the grounding
+    audit then checks the result against the transcript.
     """
-    STAGE 4 - KNOWLEDGE VALIDATOR:
-    Sanitizes extracted JSON lecture data. Ensures lecture_types classification exists,
-    filters generic titles, strips conversational noise, and removes generic fallback diagrams.
-    """
-    logger.info("Stage 4: Validating extracted lecture knowledge...")
-    if not isinstance(data, dict):
-        return {"title": "Lecture Notes", "lecture_types": ["THEORY"], "topics": []}
-
-    # Ensure lecture_types
-    types = data.get("lecture_types", ["THEORY"])
-    if isinstance(types, str):
-        types = [types]
-    data["lecture_types"] = types
-
-    cleaned_topics = []
-    seen_diagrams = set()
-
-    for idx, topic in enumerate(data.get("topics", []), 1):
-        if not isinstance(topic, dict):
+    if not notes_text:
+        return "# 📘 Lecture Study Notes\n\nNotes content unavailable."
+    # The model sometimes copies the transcript's own marker, clock emoji and
+    # all. Notes carry plain `[MM:SS]` cues everywhere downstream.
+    notes_text = re.sub(
+        r"\[\s*\u23f1\ufe0f?\s*(\d{1,2}:\d{2}(?::\d{2})?)\s*\]", r"[\1]", notes_text
+    )
+    out = []
+    for line in notes_text.split("\n"):
+        stripped = line.strip()
+        if stripped.startswith("- "):
+            body = _tidy_text(stripped[2:])
+            if body:
+                out.append(f"- {body}")
             continue
+        out.append(line.rstrip())
+    return "\n".join(out)
 
-        raw_title = topic.get("title", "").strip()
-        # Filter generic topic titles
-        if not raw_title or re.match(r"(?i)^(concept|topic|section|part)\s*\d+$", raw_title):
-            raw_title = f"Lecture Topic {idx}"
-        topic["title"] = raw_title
 
-        # Validate diagram_information for compact footprint (max 6 nodes, unique diagram per lecture)
-        diag = topic.get("diagram_information")
-        if isinstance(diag, dict):
-            m_code = diag.get("mermaid_code", "")
-            node_count = len(re.findall(r"\[.*?\]", m_code))
-            # Ban generic templates, duplicate diagrams, or overly large diagrams (> 6 nodes)
-            if "Input Request" in m_code or "Processing Unit" in m_code or m_code in seen_diagrams or node_count > 6:
-                topic["diagram_information"] = None
-            else:
-                seen_diagrams.add(m_code)
-        else:
-            topic["diagram_information"] = None
-
-        cleaned_topics.append(topic)
-
-    data["topics"] = cleaned_topics
-    return data
-
-def _validate_generated_notes(notes_text: str) -> str:
+def _validate_generated_notes(notes_text: str, mode: str = "extractive") -> str:
     """
-    STAGE 7 - FINAL NOTES VALIDATOR:
+    FINAL NOTES VALIDATOR:
     Validates generated Markdown. Strips leftover raw transcript intros,
     sanitizes generic headers, strips internal source_segments IDs, and ensures clean diagram formatting.
     """
-    logger.info("Stage 7: Running final notes quality validation...")
+    logger.info("Running final notes quality validation...")
     if not notes_text:
         return "# 📘 Lecture Study Notes\n\nNotes content unavailable."
 
@@ -478,20 +506,173 @@ def _validate_generated_notes(notes_text: str) -> str:
     # Normalize technical claim strength to preserve lecture nuance
     final_md = re.sub(r"(?i)\beliminates\s+redundancy\b", "helps reduce redundancy", final_md)
     final_md = re.sub(r"(?i)\beliminates\s+all\s+inconsistency\b", "helps prevent data inconsistency", final_md)
-    
+
+    if mode == "written":
+        return _validate_written_notes(final_md)
+
+    final_md = _clean_note_bullets(final_md)
+
     return final_md
 
-def generate_notes(transcript_text: str, target_pages: str, metadata: dict | None = None) -> str:
+
+# A request to like, subscribe or ring the bell is the channel's, not the lecture's.
+_CHANNEL_PLUG_RE = re.compile(
+    r"(?i)\b(subscribe|bell button|press the bell|share with your friends|my channel|"
+    r"like and share|comment below|notification)\b"
+)
+_CUE_TAIL_RE = re.compile(r"\s*(\[\d{1,2}:\d{2}(?::\d{2})?\])?\s*$")
+_TERMINAL_RE = re.compile(r"[.!?:;]\s*$")
+_REPEAT_PHRASE_RE = re.compile(r"(.{15,}?)\1")
+
+
+def _bullet_body(line: str):
+    """Splits a bullet line into its words and its trailing cue, if any."""
+    stripped = line.lstrip()[2:]
+    match = _CUE_TAIL_RE.search(stripped)
+    cue = match.group(1) if match and match.group(1) else ""
+    body = stripped[: match.start()] if match else stripped
+    body = body.strip()
+    if len(body) > 1 and body[0] == '"' and body[-1] == '"':
+        body = body[1:-1].strip()
+    return body, cue
+
+
+def _words(text: str) -> list:
+    return re.findall(r"[a-z0-9]+", text.casefold())
+
+
+def _tidy_text(text: str) -> str:
+    """Removes artefacts of a transcript read line by line."""
+    text = text.replace('\\"', '"')
+    # A model-written code fence sometimes leaves its backticks on the next line.
+    text = re.sub(r"^`{1,4}\s*", "", text)
+    text = re.sub(r"\s*`{1,4}$", "", text)
+    # Auto-captions repeat a phrase, or a single word, across consecutive lines.
+    text = _REPEAT_PHRASE_RE.sub(r"\1", text)
+    text = re.sub(r"\b(\w+) \1\b", r"\1", text, flags=re.IGNORECASE)
+    # A caption boundary can leave a space before punctuation.
+    text = re.sub(r"\s+([,.;:!?])", r"\1", text)
+    text = re.sub(r"\s+", " ", text)
+    return text.strip()
+
+
+def _drop_repeated_lead(body: str, previous: str) -> str:
+    """Removes the part of a bullet that only repeats the line above's ending.
+
+    Captions overlap, so the next line often re-reads the tail of the previous
+    one: "We are hiding this thing." then "We are hiding this thing. Its example
+    is Gmail." The second line keeps only what is new.
     """
-    Modular 8-Stage Adaptive Pipeline using Gemini AI with instant local conceptual fallback.
-    Routes transcript through Classification, Extraction, Validation, Adaptive Generation, and Final Quality Validation.
+    if not body or not previous:
+        return body
+    body_words = body.split()
+    previous_words = previous.split()
+    for size in range(min(len(body_words), len(previous_words), 12), 3, -1):
+        lead = " ".join(body_words[:size]).casefold()
+        if " ".join(previous_words).casefold().endswith(lead):
+            trimmed = " ".join(body_words[size:]).strip()
+            if trimmed:
+                return trimmed[0].upper() + trimmed[1:] if trimmed[0].islower() else trimmed
+            return ""
+    return body
+
+
+def _clean_note_bullets(notes_md: str) -> str:
+    """Removes what a student would notice in notes read line by line.
+
+    Four things go: the channel's subscribe plea, stray quote marks and escape
+    slashes, phrases the captions repeat, and bullets that only repeat the line
+    above. Then bullets cut mid-sentence are joined into the sentence they belong
+    to, keeping the earlier timestamp, because a caption boundary is not a
+    sentence boundary. No sentence is rewritten and no time is invented: a joined
+    bullet is stamped with the cue its sentence starts on.
+    """
+    out = []
+    kept_words = []
+    pending = None  # (body, cue) of a bullet still waiting for its full stop
+
+    def flush():
+        nonlocal pending
+        if pending is not None:
+            out.append(f"- {pending[0]}{(' ' + pending[1]) if pending[1] else ''}")
+            pending = None
+
+    for line in notes_md.split("\n"):
+        stripped = line.strip()
+        if stripped.startswith(">") and _CHANNEL_PLUG_RE.search(stripped):
+            continue
+        if not stripped.startswith("- "):
+            flush()
+            out.append(line)
+            continue
+        body, cue = _bullet_body(stripped)
+        body = _tidy_text(body)
+        if kept_words and body:
+            previous_text = out[-1][2:] if out and out[-1].startswith("- ") else ""
+            body = _drop_repeated_lead(body, previous_text).strip()
+        if not body or _CHANNEL_PLUG_RE.search(body):
+            continue
+        words = _words(body)
+        repeated = False
+        for previous in kept_words[-3:]:
+            if not previous or not words:
+                continue
+            shorter, longer = sorted((words, previous), key=len)
+            if len(set(shorter) & set(longer)) / len(set(shorter)) >= 0.9:
+                repeated = True
+                break
+            if " ".join(words).endswith(" ".join(previous)):
+                repeated = True
+                break
+        if repeated:
+            continue
+        kept_words.append(words)
+
+        if pending is not None and not _TERMINAL_RE.search(pending[0]):
+            joined = f"{pending[0]} {body}".strip()
+            if len(joined) <= 420:
+                pending = (joined, pending[1])
+                if _TERMINAL_RE.search(body):
+                    flush()
+                continue
+            flush()
+        else:
+            flush()
+        pending = (body, cue)
+        if _TERMINAL_RE.search(body):
+            flush()
+
+    flush()
+    return "\n".join(out)
+
+
+DEFAULT_NOTES_MODE = "written"
+NOTES_MODES = ("written", "extractive")
+
+
+def resolve_notes_mode(mode: str | None = None) -> str:
+    """Which notes writer to use: `written` (default) or `extractive`."""
+    chosen = (mode or os.getenv("NOTES_MODE") or DEFAULT_NOTES_MODE).strip().lower()
+    return chosen if chosen in NOTES_MODES else DEFAULT_NOTES_MODE
+
+
+def generate_notes(
+    transcript_text: str,
+    target_pages: str,
+    metadata: dict | None = None,
+    mode: str | None = None,
+) -> str:
+    """
+    Single-pass extractive notes generation via Gemini, with a clearly marked local
+    fallback when the model is unavailable.
 
     `metadata` (Phase 4 research instrumentation, optional): if a dict is
     passed, this function records generation provenance into it —
-    metadata['generation_method'] = 'gemini' | 'offline_fallback', and
-    metadata['model_name_used'] (only set on the 'gemini' path). This is
-    purely additive: omitting `metadata` reproduces the exact prior
-    behavior and return type (a plain notes string) unchanged.
+    metadata['generation_method'] = 'gemini' | 'offline_fallback',
+    metadata['model_name_used'] (only set on the 'gemini' path), and, on the
+    fallback path, metadata['degraded'] = True plus metadata['degraded_reason'].
+    Callers persist `degraded` onto the task so a fallback can never be shown
+    as a normal completed lecture.
     """
     prompt_transcript = _clean_transcript_filler(transcript_text)
     try:
@@ -501,23 +682,62 @@ def generate_notes(transcript_text: str, target_pages: str, metadata: dict | Non
             logger.info(f"Transcript length ({len(prompt_transcript)} chars) exceeds maximum budget. Truncating to {MAX_TRANSCRIPT_CHARS} chars.")
             prompt_transcript = prompt_transcript[:MAX_TRANSCRIPT_CHARS]
 
-        # Adaptive Study Notes & Visual Generation (Fast single-pass pipeline)
-        logger.info("Generating adaptive study notes & decision-based visuals via Gemini AI...")
-        prompt = SMART_PROMPT.replace("{lecture_json}", "{}").replace("{transcript}", prompt_transcript).replace("{target_pages}", target_pages)
+        # One model call, two possible writers: written notes (default) or the
+        # older extractive pass kept behind a flag (see prompts/written.py and
+        # prompts/smart.py).
+        chosen_mode = resolve_notes_mode(mode)
+        prompt_template = WRITTEN_NOTES_PROMPT if chosen_mode == "written" else SMART_PROMPT
+        logger.info(
+            "Generating %s study notes via Gemini AI (grounded in the transcript)...",
+            chosen_mode,
+        )
+        prompt = (
+            prompt_template
+            .replace("{transcript}", prompt_transcript)
+            .replace("{target_pages}", target_pages)
+        )
         raw_notes = _generate_with_fallback(prompt, metadata=metadata)
 
         if metadata is not None:
             metadata["generation_method"] = "gemini"
+            metadata["notes_mode"] = chosen_mode
+            metadata["prompt_version"] = (
+                WRITTEN_PROMPT_VERSION if chosen_mode == "written" else PROMPT_VERSION
+            )
 
-        # STAGE 7: Final Quality Validation
-        validated_notes = _validate_generated_notes(raw_notes)
+        # Final quality validation
+        validated_notes = _validate_generated_notes(raw_notes, mode=chosen_mode)
+
+        if chosen_mode == "written":
+            # Grounding is enforced, not hoped for: every point is checked against
+            # the transcript near its cue before the notes are handed on.
+            audit = audit_written_notes(validated_notes, prompt_transcript)
+            if metadata is not None:
+                metadata["grounding_audit"] = audit
+                metadata["grounding_ok"] = bool(audit.get("ok"))
+            for defect in audit.get("defects") or []:
+                logger.error(
+                    "GROUNDING DEFECT [%s] at %s: %s | %s",
+                    defect.get("kind"),
+                    defect.get("cue") or "no cue",
+                    defect.get("detail"),
+                    defect.get("text", "")[:120],
+                )
         return validated_notes
 
     except Exception as e:
-        logger.warning(f"Online AI model unavailable ({e}). Generating adaptive notes via local conceptual engine...")
+        reason = f"{type(e).__name__}: {str(e)[:300]}"
+        logger.error(
+            "AI notes generation failed (%s). Falling back to a DEGRADED transcript extract.",
+            reason,
+        )
         if metadata is not None:
             metadata["generation_method"] = "offline_fallback"
             metadata["model_name_used"] = None
+            # A degraded pack must be visible as degraded: callers persist this
+            # flag onto the task and surface it through the API and the UI.
+            metadata["degraded"] = True
+            metadata["degraded_reason"] = reason
         return _validate_generated_notes(_generate_offline_notes(transcript_text, target_pages))
 
 

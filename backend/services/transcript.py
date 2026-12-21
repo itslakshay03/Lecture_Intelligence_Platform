@@ -56,7 +56,13 @@ def clean_transcript(text: str) -> str:
     return ". ".join(cleaned)
 
 
-def _segments_to_timestamped_text(segments: list[dict], cue_interval: float = 15.0) -> str:
+# Caption cue markers are emitted at least this often. Notes take their per-point
+# timestamps by copying these markers, so a denser cadence is what lets a topic be
+# pinned to within a few seconds instead of within the old 15-second window.
+CUE_INTERVAL_SECONDS = 5.0
+
+
+def _segments_to_timestamped_text(segments: list[dict], cue_interval: float = CUE_INTERVAL_SECONDS) -> str:
     """Builds LLM text with frequent, source-grounded caption boundaries."""
     parts = []
     last_cue = None
@@ -591,6 +597,112 @@ def get_video_metadata(video_id: str) -> dict:
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
+
+_LOCAL_TIMESTAMP = r"\d{1,2}:\d{2}(?::\d{2})?(?:[.,]\d{1,3})?"
+_LOCAL_CUE_RE = re.compile(
+    rf"({_LOCAL_TIMESTAMP})\s*-->\s*({_LOCAL_TIMESTAMP})"
+)
+# A line from a pasted transcript panel: "0:06 text", "1:02:03 text", or a bare stamp
+# with the words on the next line.
+_STAMPED_LINE_RE = re.compile(rf"^\s*({_LOCAL_TIMESTAMP})\s*(.*)$")
+
+
+def _clock_to_seconds(value: str) -> float:
+    parts = value.replace(",", ".").split(":")
+    seconds = float(parts[-1])
+    minutes = int(parts[-2]) if len(parts) >= 2 else 0
+    hours = int(parts[-3]) if len(parts) >= 3 else 0
+    return hours * 3600 + minutes * 60 + seconds
+
+
+def _parse_stamped_lines(lines: list) -> list:
+    """Reads a pasted YouTube transcript: one cue per timestamped line.
+
+    The transcript panel copies as `0:06 text` (or `1:02:03 text`), sometimes with the
+    stamp alone on its line. Each cue ends where the next one starts, so the words keep
+    the times YouTube showed and nothing is invented.
+    """
+    entries = []
+    for line in lines:
+        match = _STAMPED_LINE_RE.match(line)
+        if match:
+            entries.append((_clock_to_seconds(match.group(1)), [match.group(2).strip()]))
+        elif entries and line.strip():
+            entries[-1][1].append(line.strip())
+    cues = []
+    for position, (start, text_lines) in enumerate(entries):
+        text = " ".join(part for part in text_lines if part)
+        text = re.sub(r"<[^>]+>", "", text)
+        text = re.sub(r"\{[^}]*\}", "", text)
+        text = " ".join(text.split())
+        if not text:
+            continue
+        if position + 1 < len(entries):
+            end = entries[position + 1][0]
+        else:
+            end = start + 4.0
+        cues.append({
+            "start_seconds": start,
+            "duration_seconds": max(0.0, end - start),
+            "end_seconds": max(start, end),
+            "text": text,
+        })
+    return cues
+
+
+def parse_local_captions(path) -> tuple[str, float, list[dict]]:
+    """Reads a local .srt/.vtt (or a plain transcript) into YouTube-shaped captions.
+
+    Local files let the whole pipeline run without YouTube: this returns the same
+    timestamped text, duration and segment list the caption fetcher produces, so
+    notes, timestamps and frames behave exactly as they do for a fetched video.
+    """
+    from pathlib import Path
+
+    raw = Path(path).read_text(encoding="utf-8", errors="replace")
+    lines = raw.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+
+    cues: list[dict] = []
+    index = 0
+    while index < len(lines):
+        match = _LOCAL_CUE_RE.search(lines[index])
+        if not match:
+            index += 1
+            continue
+        start = _clock_to_seconds(match.group(1))
+        end = _clock_to_seconds(match.group(2))
+        index += 1
+        text_lines = []
+        while index < len(lines) and lines[index].strip() and not _LOCAL_CUE_RE.search(lines[index]):
+            text_lines.append(lines[index])
+            index += 1
+        text = " ".join(text_lines)
+        # Strip simple caption markup: <i>, <c.colorE5E5E5>, {\an8}, speaker tags.
+        text = re.sub(r"<[^>]+>", "", text)
+        text = re.sub(r"\{[^}]*\}", "", text)
+        text = " ".join(text.split())
+        if text:
+            cues.append({
+                "start_seconds": start,
+                "duration_seconds": max(0.0, end - start),
+                "end_seconds": max(start, end),
+                "text": text,
+            })
+
+    if not cues:
+        # A pasted transcript panel: timestamps on their own, no cue blocks.
+        cues = _parse_stamped_lines(lines)
+
+    if not cues:
+        # No timestamps at all: keep the words, but never invent times for them.
+        plain = " ".join(
+            line for line in lines if line.strip() and not line.strip().upper().startswith("WEBVTT")
+        )
+        return clean_transcript(plain), 0.0, []
+
+    duration = max(cue["end_seconds"] for cue in cues)
+    segments = normalize_transcript_segments(cues, duration)
+    return clean_transcript(_segments_to_timestamped_text(segments)), duration, segments
 
 def get_transcript(url: str):
     """
