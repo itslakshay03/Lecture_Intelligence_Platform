@@ -1,3 +1,11 @@
+"""NOT WIRED INTO THE PIPELINE.
+
+The shipped notes pipeline makes a single extractive Gemini call with
+`prompts.smart.SMART_PROMPT`; this two-stage extractor prompt is kept only as a
+research artifact. Nothing imports it (see research/reports/PHASE_4_METHODOLOGY_AND_EXPERIMENTAL_SETUP.md,
+which lists it as dead code). Do not assume it runs.
+"""
+
 JSON_EXTRACTOR_PROMPT = """You are an expert educational data engineer and computer science professor for LectraAI.
 
 Your ONLY job is to analyze the lecture transcript and extract what was ACTUALLY taught into a clean, structured JSON representation.
