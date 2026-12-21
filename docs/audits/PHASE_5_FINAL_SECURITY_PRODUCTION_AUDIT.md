@@ -15,15 +15,15 @@
 - **Final Commit**: `f499f58` (`chore: harden auth and production readiness`)
 
 ## 5. Files Modified
-- [`backend/services/task_repository.py`](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/backend/services/task_repository.py): Added composite database index `idx_tasks_user_created_at ON tasks(user_id, created_at DESC)`.
-- [`backend/config.py`](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/backend/config.py): Added `ENVIRONMENT` mode detection, production JWT secret enforcement check, and configurable `CORS_ORIGINS` parsing.
-- [`backend/main.py`](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/backend/main.py): Connected `CORS_ORIGINS` to `CORSMiddleware` configuration.
-- [`frontend/src/features/settings/SettingsWorkspace.jsx`](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/features/settings/SettingsWorkspace.jsx): Integrated the new `UserProfileCard` into the primary Settings layout.
+- [`backend/services/task_repository.py`](../../backend/services/task_repository.py): Added composite database index `idx_tasks_user_created_at ON tasks(user_id, created_at DESC)`.
+- [`backend/config.py`](../../backend/config.py): Added `ENVIRONMENT` mode detection, production JWT secret enforcement check, and configurable `CORS_ORIGINS` parsing.
+- [`backend/main.py`](../../backend/main.py): Connected `CORS_ORIGINS` to `CORSMiddleware` configuration.
+- [`frontend/src/features/settings/SettingsWorkspace.jsx`](../../frontend/src/features/settings/SettingsWorkspace.jsx): Integrated the new `UserProfileCard` into the primary Settings layout.
 
 ## 6. Files Created
-- [`frontend/src/features/settings/components/UserProfileCard.jsx`](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/features/settings/components/UserProfileCard.jsx): Component presenting the authenticated user's name, email, Account ID, and PBKDF2-HMAC-SHA256 security tier.
-- [`docker-compose.prod.yml`](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/docker-compose.prod.yml): Production deployment configuration detailing persistent volume mounts for `tasks.db` and output artifacts.
-- [`backend/tests/test_phase5_hardening.py`](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/backend/tests/test_phase5_hardening.py): Automated test suite for composite indexing, expired/tampered JWT rejection, spoof prevention, migration idempotency, and complete IDOR matrix.
+- [`frontend/src/features/settings/components/UserProfileCard.jsx`](../../frontend/src/features/settings/components/UserProfileCard.jsx): Component presenting the authenticated user's name, email, Account ID, and PBKDF2-HMAC-SHA256 security tier.
+- [`docker-compose.prod.yml`](../../docker-compose.prod.yml): Production deployment configuration detailing persistent volume mounts for `tasks.db` and output artifacts.
+- [`backend/tests/test_phase5_hardening.py`](../../backend/tests/test_phase5_hardening.py): Automated test suite for composite indexing, expired/tampered JWT rejection, spoof prevention, migration idempotency, and complete IDOR matrix.
 - `docs/audits/PHASE_5_FINAL_SECURITY_PRODUCTION_AUDIT.md`: This comprehensive audit report.
 
 ---

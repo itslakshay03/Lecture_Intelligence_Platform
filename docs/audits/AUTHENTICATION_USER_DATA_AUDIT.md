@@ -21,25 +21,25 @@ This audit evaluates the current architectural state of LectraAI regarding user 
 ## 2. Files Inspected
 
 ### Backend
-* [backend/main.py](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/backend/main.py) — API endpoints, CORS config, lifecycle events, background worker execution.
-* [backend/config.py](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/backend/config.py) — Database path, output directory, environment settings.
-* [backend/services/task_repository.py](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/backend/services/task_repository.py) — SQLite schema initialization, CRUD queries, research metrics columns.
-* [backend/data/tasks.db](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/backend/data/tasks.db) — Active SQLite database (310 tasks total, 139 completed).
-* [backend/output/](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/backend/output/) — File storage directory (17 JSON study packs, 26 rendered PDFs).
-* [backend/requirements.txt](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/backend/requirements.txt) — Python dependencies.
+* [backend/main.py](../../backend/main.py) — API endpoints, CORS config, lifecycle events, background worker execution.
+* [backend/config.py](../../backend/config.py) — Database path, output directory, environment settings.
+* [backend/services/task_repository.py](../../backend/services/task_repository.py) — SQLite schema initialization, CRUD queries, research metrics columns.
+* [backend/data/tasks.db](../../backend/data/tasks.db) — Active SQLite database (310 tasks total, 139 completed).
+* [backend/output/](../../backend/output/) — File storage directory (17 JSON study packs, 26 rendered PDFs).
+* [backend/requirements.txt](../../backend/requirements.txt) — Python dependencies.
 
 ### Frontend
-* [frontend/src/routes.jsx](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/routes.jsx) — Application route table.
-* [frontend/src/api/client.js](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/api/client.js) — HTTP client and backend API contract.
-* [frontend/src/features/dashboard/lib/recentLectures.js](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/features/dashboard/lib/recentLectures.js) — LocalStorage read/write routines and metric derivation.
-* [frontend/src/features/lecture/LectureFlow.jsx](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/features/lecture/LectureFlow.jsx) — Main user interaction flow, task polling, and history storage.
-* [frontend/src/features/library/LectureLibrary.jsx](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/features/library/LectureLibrary.jsx) — Library view and study pack loader.
-* [frontend/src/features/dashboard/lib/openStudyTool.js](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/features/dashboard/lib/openStudyTool.js) — Global shortcuts to study pack tools.
-* [frontend/src/features/settings/lib/localData.js](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/features/settings/lib/localData.js) — Local storage history management.
-* [frontend/src/features/settings/components/LocalDataCard.jsx](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/features/settings/components/LocalDataCard.jsx) — Settings UI for device storage reset.
-* [frontend/src/features/settings/components/AboutCard.jsx](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/features/settings/components/AboutCard.jsx) — Identity card and app metadata.
-* [frontend/src/components/layout/TopNav.jsx](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/components/layout/TopNav.jsx) — Desktop navigation bar and user profile button.
-* [frontend/src/components/layout/Sidebar.jsx](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/components/layout/Sidebar.jsx) — Mobile drawer and workspace footer.
+* [frontend/src/routes.jsx](../../frontend/src/routes.jsx) — Application route table.
+* [frontend/src/api/client.js](../../frontend/src/api/client.js) — HTTP client and backend API contract.
+* [frontend/src/features/dashboard/lib/recentLectures.js](../../frontend/src/features/dashboard/lib/recentLectures.js) — LocalStorage read/write routines and metric derivation.
+* [frontend/src/features/lecture/LectureFlow.jsx](../../frontend/src/features/lecture/LectureFlow.jsx) — Main user interaction flow, task polling, and history storage.
+* [frontend/src/features/library/LectureLibrary.jsx](../../frontend/src/features/library/LectureLibrary.jsx) — Library view and study pack loader.
+* [frontend/src/features/dashboard/lib/openStudyTool.js](../../frontend/src/features/dashboard/lib/openStudyTool.js) — Global shortcuts to study pack tools.
+* [frontend/src/features/settings/lib/localData.js](../../frontend/src/features/settings/lib/localData.js) — Local storage history management.
+* [frontend/src/features/settings/components/LocalDataCard.jsx](../../frontend/src/features/settings/components/LocalDataCard.jsx) — Settings UI for device storage reset.
+* [frontend/src/features/settings/components/AboutCard.jsx](../../frontend/src/features/settings/components/AboutCard.jsx) — Identity card and app metadata.
+* [frontend/src/components/layout/TopNav.jsx](../../frontend/src/components/layout/TopNav.jsx) — Desktop navigation bar and user profile button.
+* [frontend/src/components/layout/Sidebar.jsx](../../frontend/src/components/layout/Sidebar.jsx) — Mobile drawer and workspace footer.
 
 ---
 
@@ -143,21 +143,21 @@ CREATE INDEX IF NOT EXISTS idx_tasks_user_id ON tasks(user_id);
 ## 7. Exact Files Requiring Modification
 
 ### Backend
-1. [backend/config.py](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/backend/config.py) — Add JWT settings (`JWT_SECRET_KEY`, `JWT_ALGORITHM`, `ACCESS_TOKEN_EXPIRE_DAYS`).
-2. [backend/services/task_repository.py](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/backend/services/task_repository.py) — Add `users` table creation, additive column migration (`user_id`, `title`), user CRUD functions, and user-scoped task list queries.
-3. [backend/services/auth_service.py](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/backend/services/auth_service.py) *(NEW)* — PBKDF2 hashing, JWT signing/decoding, FastAPI dependency `get_current_user`.
-4. [backend/main.py](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/backend/main.py) — Register auth & lecture history routes; enforce user ownership on existing endpoints; update CORS.
+1. [backend/config.py](../../backend/config.py) — Add JWT settings (`JWT_SECRET_KEY`, `JWT_ALGORITHM`, `ACCESS_TOKEN_EXPIRE_DAYS`).
+2. [backend/services/task_repository.py](../../backend/services/task_repository.py) — Add `users` table creation, additive column migration (`user_id`, `title`), user CRUD functions, and user-scoped task list queries.
+3. [backend/services/auth_service.py](../../backend/services/auth_service.py) *(NEW)* — PBKDF2 hashing, JWT signing/decoding, FastAPI dependency `get_current_user`.
+4. [backend/main.py](../../backend/main.py) — Register auth & lecture history routes; enforce user ownership on existing endpoints; update CORS.
 
 ### Frontend
-1. [frontend/src/api/client.js](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/api/client.js) — Add token injection into headers, auth API functions, and lecture history fetchers.
-2. [frontend/src/features/auth/AuthContext.jsx](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/features/auth/AuthContext.jsx) *(NEW)* — React Auth Context managing token, user session, login, register, logout, and demo login.
-3. [frontend/src/features/auth/LoginPage.jsx](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/features/auth/LoginPage.jsx) *(NEW)* — High-aesthetic login/signup interface with 1-click demo login option.
-4. [frontend/src/routes.jsx](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/routes.jsx) — Add `/login` route; wrap shell with `AuthProvider`.
-5. [frontend/src/components/layout/TopNav.jsx](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/components/layout/TopNav.jsx) — Display authenticated user initials, name, and logout action.
-6. [frontend/src/components/layout/Sidebar.jsx](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/components/layout/Sidebar.jsx) — Display real user information and logout trigger.
-7. [frontend/src/features/library/LectureLibrary.jsx](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/features/library/LectureLibrary.jsx) — Load lectures from `GET /lectures` with localStorage fallback.
-8. [frontend/src/features/lecture/LectureFlow.jsx](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/features/lecture/LectureFlow.jsx) — Sync completed lectures with the backend.
-9. [frontend/src/features/settings/components/AboutCard.jsx](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/features/settings/components/AboutCard.jsx) — Update copy to reflect cloud user profile.
+1. [frontend/src/api/client.js](../../frontend/src/api/client.js) — Add token injection into headers, auth API functions, and lecture history fetchers.
+2. [frontend/src/features/auth/AuthContext.jsx](../../frontend/src/features/auth/AuthContext.jsx) *(NEW)* — React Auth Context managing token, user session, login, register, logout, and demo login.
+3. [frontend/src/features/auth/LoginPage.jsx](../../frontend/src/features/auth/LoginPage.jsx) *(NEW)* — High-aesthetic login/signup interface with 1-click demo login option.
+4. [frontend/src/routes.jsx](../../frontend/src/routes.jsx) — Add `/login` route; wrap shell with `AuthProvider`.
+5. [frontend/src/components/layout/TopNav.jsx](../../frontend/src/components/layout/TopNav.jsx) — Display authenticated user initials, name, and logout action.
+6. [frontend/src/components/layout/Sidebar.jsx](../../frontend/src/components/layout/Sidebar.jsx) — Display real user information and logout trigger.
+7. [frontend/src/features/library/LectureLibrary.jsx](../../frontend/src/features/library/LectureLibrary.jsx) — Load lectures from `GET /lectures` with localStorage fallback.
+8. [frontend/src/features/lecture/LectureFlow.jsx](../../frontend/src/features/lecture/LectureFlow.jsx) — Sync completed lectures with the backend.
+9. [frontend/src/features/settings/components/AboutCard.jsx](../../frontend/src/features/settings/components/AboutCard.jsx) — Update copy to reflect cloud user profile.
 
 ---
 

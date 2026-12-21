@@ -15,15 +15,15 @@
 - **Commit**: `17822bd` (`feat(lectures): persist user lecture library`)
 
 ## 5. Files Modified
-- [`frontend/src/main.jsx`](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/main.jsx): Mounted `LectureProvider` at application root within `AuthProvider`.
-- [`frontend/src/features/lecture/LectureFlow.jsx`](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/features/lecture/LectureFlow.jsx): Replaced isolated local storage reads with centralized `useLectures()` hook, syncing server-backed lecture state into Dashboard.
-- [`frontend/src/features/library/LectureLibrary.jsx`](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/features/library/LectureLibrary.jsx): Refactored to consume `useLectures()`, adding loading spinners and error retry states.
-- [`frontend/src/features/dashboard/lib/openStudyTool.js`](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/features/dashboard/lib/openStudyTool.js): Updated lecture resolver to support live server lectures with offline fallback.
-- [`frontend/src/features/settings/components/LocalDataCard.jsx`](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/features/settings/components/LocalDataCard.jsx): Clarified distinction between persistent cloud database storage and local offline browser cache.
+- [`frontend/src/main.jsx`](../../frontend/src/main.jsx): Mounted `LectureProvider` at application root within `AuthProvider`.
+- [`frontend/src/features/lecture/LectureFlow.jsx`](../../frontend/src/features/lecture/LectureFlow.jsx): Replaced isolated local storage reads with centralized `useLectures()` hook, syncing server-backed lecture state into Dashboard.
+- [`frontend/src/features/library/LectureLibrary.jsx`](../../frontend/src/features/library/LectureLibrary.jsx): Refactored to consume `useLectures()`, adding loading spinners and error retry states.
+- [`frontend/src/features/dashboard/lib/openStudyTool.js`](../../frontend/src/features/dashboard/lib/openStudyTool.js): Updated lecture resolver to support live server lectures with offline fallback.
+- [`frontend/src/features/settings/components/LocalDataCard.jsx`](../../frontend/src/features/settings/components/LocalDataCard.jsx): Clarified distinction between persistent cloud database storage and local offline browser cache.
 
 ## 6. Files Created
-- [`frontend/src/features/lecture/LectureContext.jsx`](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/features/lecture/LectureContext.jsx): Centralized lecture state management hook and provider. Provides `normalizeLecture`, idempotent migration, automatic background synchronization, and server mutation methods.
-- [`backend/tests/test_phase4_persistent_library.py`](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/backend/tests/test_phase4_persistent_library.py): Comprehensive test suite verifying `/lectures`, `/lectures/claim-local`, multi-tenant isolation, and session persistence.
+- [`frontend/src/features/lecture/LectureContext.jsx`](../../frontend/src/features/lecture/LectureContext.jsx): Centralized lecture state management hook and provider. Provides `normalizeLecture`, idempotent migration, automatic background synchronization, and server mutation methods.
+- [`backend/tests/test_phase4_persistent_library.py`](../../backend/tests/test_phase4_persistent_library.py): Comprehensive test suite verifying `/lectures`, `/lectures/claim-local`, multi-tenant isolation, and session persistence.
 - `docs/audits/PHASE_4_PERSISTENT_LECTURE_LIBRARY_REPORT.md`: This audit and verification document.
 
 ---
