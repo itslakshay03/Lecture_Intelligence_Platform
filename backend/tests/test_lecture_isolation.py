@@ -80,7 +80,7 @@ def test_three_concurrent_lectures_keep_transcript_notes_and_cache_isolated(
             metadata.update(generation_method="gemini", model_name_used="fixture")
         return _markdown(video_id, transcript)
 
-    def generate_pdf(notes, output_path):
+    def generate_pdf(notes, output_path, image_resolver=None, study_pack=None):
         with open(output_path, "wb") as handle:
             handle.write(("%PDF fixture " + notes).encode("utf-8"))
 
