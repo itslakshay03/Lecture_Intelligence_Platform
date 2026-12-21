@@ -77,7 +77,14 @@ MAX_IN_FLIGHT_PER_USER = max(1, int(os.getenv("MAX_IN_FLIGHT_PER_USER", "1")))
 # Network backfill for cached study packs (metadata + caption timestamps).
 # On a host whose IP YouTube blocks, these calls only add latency to opening a
 # lecture that is already complete, so production deployments turn them off.
-TRANSCRIPT_BACKFILL_ENABLED = os.getenv("TRANSCRIPT_BACKFILL_ENABLED", "true").lower() in ("true", "1", "yes")
+# Default off in production: a completed lecture should open instantly, and a
+# host whose IP YouTube blocks would otherwise spend ~30s per open on metadata
+# and caption calls that cannot succeed. Set TRANSCRIPT_BACKFILL_ENABLED=true
+# to force it back on.
+_BACKFILL_DEFAULT = "false" if IS_PRODUCTION else "true"
+TRANSCRIPT_BACKFILL_ENABLED = os.getenv(
+    "TRANSCRIPT_BACKFILL_ENABLED", _BACKFILL_DEFAULT
+).lower() in ("true", "1", "yes")
 
 # ---------------------------------------------------------------------------
 # Account emails (password reset, email verification).
