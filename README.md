@@ -1,5 +1,7 @@
 # LectraAI — Lecture Intelligence Platform
 
+> **Live demo:** _<add the deployed URL here>_ (demo account: `demo@lectra.ai` / `DemoPass123!`)
+
 LectraAI is an AI-powered lecture intelligence platform that converts long YouTube computer science lectures into structured, interactive study packs with verified timestamp grounding, practice materials, and printable A4 study guides.
 
 ---
@@ -16,6 +18,23 @@ LectraAI is an AI-powered lecture intelligence platform that converts long YouTu
 
 ---
 
+## Screenshots
+
+All screenshots are captured from the running app with the seeded demo account
+(`demo@lectra.ai` / `DemoPass123!`).
+
+| Dashboard | Library |
+| :--- | :--- |
+| ![Dashboard](docs/screenshots/02-dashboard.png) | ![Library](docs/screenshots/03-library.png) |
+
+| Notes workspace | Quiz |
+| :--- | :--- |
+| ![Notes](docs/screenshots/04-notes.png) | ![Quiz](docs/screenshots/05-quiz.png) |
+
+![Login](docs/screenshots/01-login.png)
+
+---
+
 ## Technology Stack
 
 | Layer | Technologies |
@@ -24,7 +43,7 @@ LectraAI is an AI-powered lecture intelligence platform that converts long YouTu
 | **Backend** | FastAPI, Python 3.10+, Uvicorn, SQLite3, Pydantic, httpx |
 | **AI Model** | Google Gemini API (`gemini-3.6-flash`) |
 | **PDF Compiler** | Playwright (Headless Chromium) |
-| **Testing** | Pytest (92 automated unit and API contract tests) |
+| **Testing** | Pytest (319 automated unit and API contract tests) |
 
 ---
 
@@ -33,26 +52,33 @@ LectraAI is an AI-powered lecture intelligence platform that converts long YouTu
 ```text
 lecture-intelligence-platform/
 ├── backend/                  # FastAPI backend server
-│   ├── api/                  # API routers (tasks, download, content)
-│   ├── core/                 # Processing pipeline orchestrator
-│   ├── database/             # SQLite task persistence layer
-│   ├── services/             # Transcript extraction, AI, timestamps, PDF
-│   ├── tests/                # 92 Pytest automated test cases
-│   ├── output/               # Benchmark study packs (.json) and PDF scratch
-│   └── main.py               # Application entry point
+│   ├── main.py               # Application entry point and API routes
+│   ├── config.py             # Environment-driven configuration
+│   ├── services/             # Transcript, AI notes, frames, PDF, auth, storage, email
+│   ├── prompts/              # Versioned LLM prompts (smart, written, frames, extractor)
+│   ├── utils/                # Study-pack assembly, timestamps, quizzes, diagrams
+│   ├── scripts/              # CLI helpers (make_notes, frames_smoke, clean_db, audits)
+│   ├── templates/            # HTML template used for PDF rendering
+│   ├── tests/                # 319 Pytest cases (API, auth, pipeline, hardening)
+│   └── output/               # Cached study packs (.json) and rendered PDFs
 ├── frontend/                 # React 19 + Vite web dashboard
 │   ├── src/
-│   │   ├── components/       # Layout, top navigation, modals
-│   │   ├── features/         # Dashboard, lecture flow, library
-│   │   └── pages/            # Page routing and views
+│   │   ├── api/              # Typed fetch client and endpoints
+│   │   ├── components/       # Layout, navigation and UI primitives
+│   │   ├── features/         # Auth, dashboard, library, study tools, settings
+│   │   ├── layouts/          # App shell
+│   │   └── pages/            # Route-level screens
 │   └── package.json
 ├── research/                 # Research artifacts and empirical evaluation
-│   ├── baselines/            # Baseline implementations (equal-interval, direct-LLM)
+│   ├── baselines/            # Baseline implementations (extractive, naive timestamps)
 │   ├── dataset/              # 7 CS lecture metadata and transcripts
 │   ├── paper/                # IEEE research paper (PDF, DOCX, LaTeX, figures)
 │   └── results/              # Raw and processed experiment evaluation data
+├── docs/
+│   ├── audits/               # Security and phase audit reports
+│   └── screenshots/          # Real screenshots of the running app
 ├── .env.example              # Root environment variable template
-├── .gitignore                # Root gitignore rules
+├── LICENSE                   # MIT
 └── README.md                 # Project documentation
 ```
 
@@ -67,6 +93,13 @@ lecture-intelligence-platform/
 - **Google Gemini API Key** (obtain free from [Google AI Studio](https://aistudio.google.com/app/apikey))
 
 ---
+
+> **Running in the cloud:** YouTube blocks transcript downloads from most data-centre
+> IP ranges. On a VPS or PaaS host, live processing needs either a `cookies.txt`
+> exported from a signed-in browser (`YOUTUBE_COOKIES_PATH`) or a transcript API with
+> its own proxy/quota. Locally, and for the demo account (which ships with cached
+> study packs), everything works without either. Any lecture already in
+> `backend/output/` is served from cache with no network call.
 
 ### Backend Setup
 
@@ -176,12 +209,18 @@ timestamp audit and the path of every diagram frame that was embedded. Useful fl
 
 ## Running Automated Tests
 
-Run the full backend test suite (92 tests covering API contracts, timestamp bounding, URL parsing, and task state machines):
+Run the full backend test suite (319 tests covering API contracts, authentication and
+account lifecycle, timestamp bounding, URL parsing, task state machines, rate limiting
+and concurrency guards):
 
 ```bash
 cd backend
-.\venv\Scripts\python.exe -m pytest tests/ -v
+python -m pytest tests/ -v
 ```
+
+One test skips on a fresh clone: the demo lecture PDF is a generated artifact and
+`backend/output/*.pdf` is gitignored. Generate one with `scripts/make_notes.py` or by
+opening a lecture in the app, and it runs too.
 
 To build the frontend bundle:
 
@@ -189,6 +228,30 @@ To build the frontend bundle:
 cd frontend
 npm run build
 ```
+
+---
+
+## Accounts and Security
+
+- **Accounts:** register, sign in (JWT bearer tokens, PBKDF2-HMAC-SHA256 password hashing),
+  change password, delete account (removes the account, its lectures, learning activity and
+  generated files it alone used).
+- **Password reset:** `/auth/forgot-password` always answers the same way, so it cannot be
+  used to discover registered emails. Reset tokens are stored as SHA-256 hashes, expire
+  after 30 minutes and work once.
+- **Email verification:** sent on registration but never blocking - the account works
+  immediately and the app shows a reminder banner until the address is confirmed.
+- **Abuse protection:** per-IP limits on the credential endpoints, a per-user daily limit
+  on starting lectures, and at most one lecture in flight per account.
+- **Resource limits:** at most two lectures are processed at once across the whole server,
+  so a small host is not taken down by a queue of jobs.
+- **CORS:** the API only allows the origins listed in `CORS_ORIGINS` (local Vite origins by
+  default); it never falls back to `*`.
+- **Health:** `GET /health` reports `{"status": "ok", "database": "ok"}` after pinging SQLite,
+  and returns 503 when the database is unavailable.
+
+Account emails are sent through SMTP (Brevo's relay works well). With no SMTP configured
+the reset and verification links are logged instead, so local development needs no secrets.
 
 ---
 
