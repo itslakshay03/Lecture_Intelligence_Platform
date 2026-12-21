@@ -309,3 +309,89 @@ export async function fetchLearningProgressApi() {
 
   return response.json();
 }
+
+/* =========================================================================
+   ACCOUNT LIFECYCLE ENDPOINTS (password reset, verification, deletion)
+   ========================================================================= */
+
+export async function forgotPasswordApi({ email }) {
+  const response = await requestJson(`${API_BASE_URL}/auth/forgot-password`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email }),
+  });
+
+  if (!response.ok) {
+    throw await parseError(response, 'Could not start the password reset');
+  }
+
+  return response.json();
+}
+
+export async function resetPasswordApi({ token, newPassword }) {
+  const response = await requestJson(`${API_BASE_URL}/auth/reset-password`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token, new_password: newPassword }),
+  });
+
+  if (!response.ok) {
+    throw await parseError(response, 'Could not reset the password');
+  }
+
+  return response.json();
+}
+
+export async function changePasswordApi({ currentPassword, newPassword }) {
+  const response = await requestJson(`${API_BASE_URL}/auth/change-password`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+  });
+
+  if (!response.ok) {
+    throw await parseError(response, 'Could not change the password');
+  }
+
+  return response.json();
+}
+
+export async function verifyEmailApi({ token }) {
+  const response = await requestJson(`${API_BASE_URL}/auth/verify-email`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token }),
+  });
+
+  if (!response.ok) {
+    throw await parseError(response, 'Could not verify this email address');
+  }
+
+  return response.json();
+}
+
+export async function resendVerificationApi() {
+  const response = await requestJson(`${API_BASE_URL}/auth/resend-verification`, {
+    method: 'POST',
+  });
+
+  if (!response.ok) {
+    throw await parseError(response, 'Could not send the verification email');
+  }
+
+  return response.json();
+}
+
+export async function deleteAccountApi({ password }) {
+  const response = await requestJson(`${API_BASE_URL}/auth/account/delete`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password }),
+  });
+
+  if (!response.ok) {
+    throw await parseError(response, 'Could not delete the account');
+  }
+
+  return response.json();
+}

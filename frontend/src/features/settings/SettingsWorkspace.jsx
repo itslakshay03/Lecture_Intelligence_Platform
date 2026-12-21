@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from 'react';
-import { User, Palette, SlidersHorizontal, Database, Info, Minus, Plus } from 'lucide-react';
+import { User, ShieldCheck, Palette, SlidersHorizontal, Database, Info, Minus, Plus } from 'lucide-react';
 import PageHeader from '@/components/ui/PageHeader';
 import SettingsSection from './components/SettingsSection';
 import PreferenceRow from './components/PreferenceRow';
@@ -7,6 +7,9 @@ import ThemeSelector from './components/ThemeSelector';
 import LocalDataCard from './components/LocalDataCard';
 import AboutCard from './components/AboutCard';
 import UserProfileCard from './components/UserProfileCard';
+import EmailVerificationCard from './components/EmailVerificationCard';
+import ChangePasswordCard from './components/ChangePasswordCard';
+import DeleteAccountCard from './components/DeleteAccountCard';
 import {
   NOTES_FONT_SIZE_MIN,
   NOTES_FONT_SIZE_MAX,
@@ -38,6 +41,28 @@ export default function SettingsWorkspace() {
           description="Your authenticated student account and security profile."
         >
           <UserProfileCard />
+        </SettingsSection>
+
+        <SettingsSection
+          icon={ShieldCheck}
+          title="Security"
+          description="Email verification, your password, and account deletion."
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+            <EmailVerificationCard />
+            <div style={{ borderTop: '1px solid var(--border-color)', paddingTop: '1.25rem' }}>
+              <h3 style={{ margin: '0 0 0.75rem', fontSize: '0.9rem', fontWeight: 700, color: 'var(--text-main)' }}>
+                Change password
+              </h3>
+              <ChangePasswordCard />
+            </div>
+            <div style={{ borderTop: '1px solid var(--border-color)', paddingTop: '1.25rem' }}>
+              <h3 style={{ margin: '0 0 0.75rem', fontSize: '0.9rem', fontWeight: 700, color: 'var(--text-main)' }}>
+                Delete account
+              </h3>
+              <DeleteAccountCard />
+            </div>
+          </div>
         </SettingsSection>
 
         <SettingsSection

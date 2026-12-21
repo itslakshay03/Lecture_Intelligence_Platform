@@ -20,6 +20,8 @@ export default function LoginPage() {
 
   // Where to navigate after login
   const destination = location.state?.from?.pathname || '/dashboard';
+  // Set by flows that finish elsewhere, e.g. after an account is deleted.
+  const notice = location.state?.notice || '';
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -151,6 +153,12 @@ export default function LoginPage() {
             </p>
           </div>
 
+          {notice && !error && (
+            <Alert tone="success" title="Account deleted">
+              {notice}
+            </Alert>
+          )}
+
           {error && (
             <Alert tone="danger" onClose={() => setError('')}>
               {error}
@@ -201,6 +209,20 @@ export default function LoginPage() {
               }
             />
 
+            <div style={{ textAlign: 'right', marginTop: '-0.25rem' }}>
+              <Link
+                to="/forgot-password"
+                style={{
+                  fontSize: '0.82rem',
+                  fontWeight: 600,
+                  color: 'var(--accent-primary)',
+                  textDecoration: 'none',
+                }}
+              >
+                Forgot password?
+              </Link>
+            </div>
+
             <Button
               type="submit"
               variant="primary"
@@ -208,7 +230,7 @@ export default function LoginPage() {
               isLoading={isSubmitting}
               disabled={isDemoSubmitting}
               icon={LogIn}
-              style={{ width: '100%', marginTop: '0.5rem' }}
+              style={{ width: '100%', marginTop: '0.25rem' }}
             >
               Sign In
             </Button>

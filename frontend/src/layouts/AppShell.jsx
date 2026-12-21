@@ -3,6 +3,7 @@ import { Outlet, useLocation } from 'react-router-dom';
 import Sidebar from '@/components/layout/Sidebar';
 import Topbar from '@/components/layout/Topbar';
 import TopNav from '@/components/layout/TopNav';
+import EmailVerificationBanner from '@/components/layout/EmailVerificationBanner';
 import { findNavByPath } from '@/components/layout/navConfig';
 import useMediaQuery from '@/hooks/useMediaQuery';
 
@@ -63,6 +64,8 @@ export default function AppShell() {
           </div>
         </div>
       )}
+
+      <EmailVerificationBanner />
 
       <main style={{ flex: 1, minWidth: 0 }}>
         <Outlet />
