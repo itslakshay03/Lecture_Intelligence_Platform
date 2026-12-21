@@ -1,0 +1,1 @@
+import"./rolldown-runtime-hePW80VL.js";import{i as e,t}from"./jsx-runtime-pi-RpfYA.js";import{t as n}from"./LectureFlow-CWettc1w.js";e();var r=t();function i(){return(0,r.jsx)(n,{homeVariant:`process`})}export{i as default};

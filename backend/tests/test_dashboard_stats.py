@@ -587,7 +587,16 @@ def test_demo_content_and_download_endpoints():
     assert pack.get("video_id") == "RUnKT887X30"
     assert "notes_markdown" in pack or "notes" in pack
 
-    # Query download for first demo lecture
+    # Query download for first demo lecture. PDFs are generated artifacts and
+    # are gitignored, so a fresh clone has the study-pack JSON but no PDF; the
+    # download assertion only makes sense once one has been rendered.
+    from main import OUTPUT_DIR
+    demo_pdf = OUTPUT_DIR / "RUnKT887X30.pdf"
+    if not demo_pdf.exists():
+        pytest.skip(
+            "Demo study-pack PDF is not present (backend/output/*.pdf is gitignored). "
+            "Generate one with scripts/make_notes.py, or open a lecture in the app."
+        )
     res_pdf = client.get(f"/download/{demo_tid}", headers=headers_demo)
     assert res_pdf.status_code == 200
     assert res_pdf.headers.get("content-type") == "application/pdf"

@@ -101,9 +101,19 @@ def test_youtube_extremely_long_url_does_not_crash(no_background):
         delete_task(r.json()["task_id"])
 
 
-def test_youtube_duplicate_submissions_get_unique_task_ids(no_background):
+def test_youtube_duplicate_submissions_get_unique_task_ids(no_background, wait_for_lecture_slot):
+    """Every accepted submission gets its own task id.
+
+    One account may have a single lecture in flight, so each round waits for
+    the stubbed job to release its slot before submitting the next one.
+    """
     url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
-    ids = [client.post("/youtube", json={"url": url}).json()["task_id"] for _ in range(6)]
+    ids = []
+    for _ in range(6):
+        wait_for_lecture_slot()
+        response = client.post("/youtube", json={"url": url})
+        assert response.status_code == 202
+        ids.append(response.json()["task_id"])
     assert len(set(ids)) == 6
     for i in ids:
         delete_task(i)

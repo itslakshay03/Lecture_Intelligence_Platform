@@ -14,6 +14,9 @@ const SettingsPage = lazy(() => import('@/pages/SettingsPage'));
 const NotFoundPage = lazy(() => import('@/pages/NotFoundPage'));
 const LoginPage = lazy(() => import('@/pages/LoginPage'));
 const RegisterPage = lazy(() => import('@/pages/RegisterPage'));
+const ForgotPasswordPage = lazy(() => import('@/pages/ForgotPasswordPage'));
+const ResetPasswordPage = lazy(() => import('@/pages/ResetPasswordPage'));
+const VerifyEmailPage = lazy(() => import('@/pages/VerifyEmailPage'));
 
 function RouteFallback() {
   return <LoadingPanel label="Loading page…" minHeight="60vh" />;
@@ -25,6 +28,8 @@ function RouteFallback() {
  * Public routes:
  * - /login: Authentication entry point
  * - /register: User account creation
+ * - /forgot-password, /reset-password, /verify-email: account lifecycle links
+ *   (kept public so a signed-out user can finish them from an email)
  *
  * Protected workspace routes (AppShell):
  * - /dashboard, /process, /library, /study-tools, /search, /settings
@@ -52,6 +57,18 @@ export default function AppRoutes() {
           </PublicOnlyRoute>
         }
       />
+      <Route
+        path="forgot-password"
+        element={
+          <PublicOnlyRoute>
+            <ForgotPasswordPage />
+          </PublicOnlyRoute>
+        }
+      />
+      {/* Reset and verify stay reachable while signed in: a user who is already
+          logged in on this device may still open the link from their email. */}
+      <Route path="reset-password" element={<ResetPasswordPage />} />
+      <Route path="verify-email" element={<VerifyEmailPage />} />
 
       {/* Protected App Workspace */}
       <Route

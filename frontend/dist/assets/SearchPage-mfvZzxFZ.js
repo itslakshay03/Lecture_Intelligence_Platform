@@ -1,0 +1,1 @@
+import"./rolldown-runtime-hePW80VL.js";import{i as e,t}from"./jsx-runtime-pi-RpfYA.js";import{t as n}from"./LectureLibrary-B-X1b7vA.js";e();var r=t();function i(){return(0,r.jsx)(n,{autoFocusSearch:!0})}export{i as default};

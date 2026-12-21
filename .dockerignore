@@ -1,0 +1,14 @@
+.git
+**/__pycache__
+**/*.pyc
+backend/venv
+backend/data
+backend/output/temp
+backend/output/frames
+backend/cookies.txt
+frontend/node_modules
+frontend/src
+**/.pytest_cache
+research
+*.pptx
+docs/screenshots

@@ -28,25 +28,25 @@
 ## 2. Files Modified and Created
 
 ### Files Modified:
-1. [backend/main.py](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/backend/main.py)
+1. [backend/main.py](../../backend/main.py)
    * Registered `POST /auth/register`, `POST /auth/login`, `GET /auth/me`, `POST /auth/logout`.
    * Registered `GET /lectures` and `POST /lectures/claim-local`.
    * Added `get_current_user` dependency guard to `POST /youtube`, `GET /tasks/{task_id}`, `GET /tasks/{task_id}/content`, and `GET /download/{task_id}`.
    * Passed `user_id` through `process_youtube_video` to preserve ownership in background thread execution and pre-flight cache hits.
-2. [backend/services/task_repository.py](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/backend/services/task_repository.py)
+2. [backend/services/task_repository.py](../../backend/services/task_repository.py)
    * Updated `get_task_for_user()` to ensure strict tenant isolation for regular users while allowing legacy demo user backward compatibility for unowned tasks.
    * Implemented `claim_unowned_tasks()` for safe, non-destructive, idempotent claiming of unassigned tasks.
-3. [backend/tests/test_api_contract.py](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/backend/tests/test_api_contract.py)
+3. [backend/tests/test_api_contract.py](../../backend/tests/test_api_contract.py)
    * Configured TestClient with demo user authentication header for regression API contract verification.
-4. [backend/tests/test_main.py](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/backend/tests/test_main.py)
+4. [backend/tests/test_main.py](../../backend/tests/test_main.py)
    * Configured TestClient with demo user authentication header for regression lifecycle verification.
-5. [backend/tests/test_workflow_lifecycle.py](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/backend/tests/test_workflow_lifecycle.py)
+5. [backend/tests/test_workflow_lifecycle.py](../../backend/tests/test_workflow_lifecycle.py)
    * Configured TestClient with demo user authentication header for end-to-end task workflow tests.
 
 ### Files Created:
-1. [backend/tests/test_auth_phase2.py](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/backend/tests/test_auth_phase2.py)
+1. [backend/tests/test_auth_phase2.py](../../backend/tests/test_auth_phase2.py)
    * Comprehensive test suite containing 22 test cases exercising all required auth endpoints, IDOR boundaries, claim logic, and access control rejections.
-2. [docs/audits/PHASE_2_AUTH_API_ACCESS_CONTROL_REPORT.md](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/docs/audits/PHASE_2_AUTH_API_ACCESS_CONTROL_REPORT.md)
+2. [docs/audits/PHASE_2_AUTH_API_ACCESS_CONTROL_REPORT.md](../../docs/audits/PHASE_2_AUTH_API_ACCESS_CONTROL_REPORT.md)
    * This permanent audit report.
 
 ---

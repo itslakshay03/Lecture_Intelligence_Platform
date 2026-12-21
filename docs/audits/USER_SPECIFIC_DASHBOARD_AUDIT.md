@@ -14,7 +14,7 @@ This audit investigates the end-to-end data pipeline of LectraAI to understand w
 
 ### Key Audit Findings:
 1. **The Numbers are Not Pure Hardcoded Strings, but Client-Side Derived Multipliers on Legacy Test Tasks**:
-   - In [`frontend/src/features/dashboard/lib/recentLectures.js`](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/features/dashboard/lib/recentLectures.js), the function `deriveStats()` computes metrics purely by counting the length of the array returned by `GET /lectures`:
+   - In [`frontend/src/features/dashboard/lib/recentLectures.js`](../../frontend/src/features/dashboard/lib/recentLectures.js), the function `deriveStats()` computes metrics purely by counting the length of the array returned by `GET /lectures`:
      - `lectures` = `recentLectures.length` (which equals **200** because `GET /lectures` in `backend/main.py` has `limit=200`).
      - `studyTools` = `recentLectures.length * 5` (which equals **1000** because 200 * 5 = 1000).
      - `lastActivity` = formatted date of `recentLectures[0].createdAtISO` (which is **"Sep 14"** from previous automated testing runs).
@@ -25,34 +25,34 @@ This audit investigates the end-to-end data pipeline of LectraAI to understand w
    - The backend currently has no `/dashboard/stats` or `/user/stats` endpoint.
    - Real user activity metrics (e.g., quizzes attempted, flashcards mastered, study time, subject categories) are not currently tracked or aggregated in the database.
 4. **Static Visual Elements on Dashboard**:
-   - [`MasteryCard.jsx`](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/features/dashboard/components/MasteryCard.jsx) contains static motivational copy and a hardcoded SVG polyline graph.
-   - [`FeatureShortcutRow.jsx`](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/features/dashboard/components/FeatureShortcutRow.jsx) contains static feature descriptions.
+   - [`MasteryCard.jsx`](../../frontend/src/features/dashboard/components/MasteryCard.jsx) contains static motivational copy and a hardcoded SVG polyline graph.
+   - [`FeatureShortcutRow.jsx`](../../frontend/src/features/dashboard/components/FeatureShortcutRow.jsx) contains static feature descriptions.
 
 ---
 
 ## 2. Authentication Architecture
 
 ### Frontend Implementation
-- **Login Component**: [`frontend/src/features/auth/LoginPage.jsx`](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/features/auth/LoginPage.jsx) (routed at `#/login` via [`frontend/src/pages/LoginPage.jsx`](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/pages/LoginPage.jsx)).
+- **Login Component**: [`frontend/src/features/auth/LoginPage.jsx`](../../frontend/src/features/auth/LoginPage.jsx) (routed at `#/login` via [`frontend/src/pages/LoginPage.jsx`](../../frontend/src/pages/LoginPage.jsx)).
 - **Session State & Store**:
-  - Centralized in [`frontend/src/features/auth/AuthContext.jsx`](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/features/auth/AuthContext.jsx) via React Context (`AuthContext`).
+  - Centralized in [`frontend/src/features/auth/AuthContext.jsx`](../../frontend/src/features/auth/AuthContext.jsx) via React Context (`AuthContext`).
   - Auth token is persisted in `localStorage['lectra_auth_token']`.
   - Cached user profile is stored in `localStorage['lectra_auth_user']`.
 - **API Interceptor**:
-  - [`frontend/src/api/client.js`](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/api/client.js) automatically injects `Authorization: Bearer <token>` into all outgoing API calls via `authHeaders()`.
+  - [`frontend/src/api/client.js`](../../frontend/src/api/client.js) automatically injects `Authorization: Bearer <token>` into all outgoing API calls via `authHeaders()`.
   - A global 401 interceptor (`registerUnauthorizedHandler`) clears the local token and redirects cleanly to `#/login` on expired or invalid sessions.
 
 ### Backend Implementation
-- **Login Endpoint**: `POST /auth/login` in [`backend/main.py`](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/backend/main.py#L280-L315).
+- **Login Endpoint**: `POST /auth/login` in [`backend/main.py`](../../backend/main.py#L280-L315).
   - Request: `{"email": "...", "password": "..."}`
-  - Validates credentials against salted PBKDF2 hash via `verify_password()` in [`backend/services/auth_service.py`](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/backend/services/auth_service.py).
+  - Validates credentials against salted PBKDF2 hash via `verify_password()` in [`backend/services/auth_service.py`](../../backend/services/auth_service.py).
   - Returns `{"token": "<jwt_string>", "token_type": "bearer", "user": {...}}`.
 - **User Identification**:
-  - FastAPI Dependency: `get_current_user` in [`backend/services/auth_service.py`](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/backend/services/auth_service.py#L145-L185).
+  - FastAPI Dependency: `get_current_user` in [`backend/services/auth_service.py`](../../backend/services/auth_service.py#L145-L185).
   - Validates `HS256` signature using `PyJWT` and `JWT_SECRET_KEY`.
   - Extracts subject claim (`sub`) and queries SQLite `users` table (`get_user_by_id(user_id)`).
 - **User Database Table (`users`)**:
-  - Defined in [`backend/services/task_repository.py`](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/backend/services/task_repository.py#L65-L79):
+  - Defined in [`backend/services/task_repository.py`](../../backend/services/task_repository.py#L65-L79):
     ```sql
     CREATE TABLE IF NOT EXISTS users (
         id TEXT PRIMARY KEY,       -- UUIDv4 string
@@ -72,7 +72,7 @@ This audit investigates the end-to-end data pipeline of LectraAI to understand w
 
 ### Database Engine
 - **Engine**: SQLite 3 in Write-Ahead Logging (`WAL`) mode.
-- **Location**: `backend/data/tasks.db` (configured via `DB_PATH` in [`backend/config.py`](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/backend/config.py)).
+- **Location**: `backend/data/tasks.db` (configured via `DB_PATH` in [`backend/config.py`](../../backend/config.py)).
 
 ### Tables & Schemas
 
@@ -80,7 +80,7 @@ This audit investigates the end-to-end data pipeline of LectraAI to understand w
    - Primary user account storage.
 
 2. **`tasks` Table** (Stores all lecture processing tasks & metadata):
-   - Schema in [`backend/services/task_repository.py`](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/backend/services/task_repository.py#L80-L95):
+   - Schema in [`backend/services/task_repository.py`](../../backend/services/task_repository.py#L80-L95):
      ```sql
      CREATE TABLE IF NOT EXISTS tasks (
          task_id TEXT PRIMARY KEY,   -- UUIDv4 string
@@ -141,19 +141,19 @@ The complete lifecycle from user input to frontend display is:
 ## 5. Dashboard Architecture & Mock / Fake Data Locations
 
 ### Component Hierarchy
-- [`frontend/src/features/dashboard/DashboardHome.jsx`](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/features/dashboard/DashboardHome.jsx) is the root component rendered inside [`frontend/src/features/lecture/LectureFlow.jsx`](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/features/lecture/LectureFlow.jsx#L161-L167).
+- [`frontend/src/features/dashboard/DashboardHome.jsx`](../../frontend/src/features/dashboard/DashboardHome.jsx) is the root component rendered inside [`frontend/src/features/lecture/LectureFlow.jsx`](../../frontend/src/features/lecture/LectureFlow.jsx#L161-L167).
 
 ### Specific Metrics Audit
 
 | Dashboard Metric | Location in Code | How It Is Currently Computed | Is It Real or Mock/Derived? |
 |---|---|---|---|
-| **"Lectures processed: 200"** | [`ProgressPanel.jsx:28`](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/features/dashboard/components/ProgressPanel.jsx#L28) | `deriveStats(recentLectures).lectures` where `recentLectures` is the array from `GET /lectures`. | **Derived**: Shows 200 because `GET /lectures` query is capped at `LIMIT 200`, and Demo User owns 388 legacy/test tasks. |
-| **"Study tools generated: 1000"** | [`ProgressPanel.jsx:38`](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/features/dashboard/components/ProgressPanel.jsx#L38) | `deriveStats(recentLectures).studyTools = lectures * 5` in `recentLectures.js:65`. | **Derived / Fabricated multiplier**: Assumes exactly 5 tools per completed lecture regardless of actual user engagement. |
-| **"Last activity: Sep 14"** | [`ProgressPanel.jsx:50`](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/features/dashboard/components/ProgressPanel.jsx#L50) | `formatWhen(recentLectures[0])` in `recentLectures.js:66`. | **Derived**: Formats the date of the newest task in the user's database history. |
-| **"Recent Lectures" Cards** | [`RecentLectures.jsx`](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/features/dashboard/components/RecentLectures.jsx) | `recentLectures.slice(0, 4)`. | **Real Database Records**: Displays actual rows from `tasks.db`. For Demo User, these contain previous automated test tasks with test video IDs (`secretB`, `dQw4w9WgXcQ`, etc.). |
-| **"Continue Learning" Card** | [`ContinueLearningCard.jsx`](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/features/dashboard/components/ContinueLearningCard.jsx) | `recentLectures[0]`. | **Real Database Record**: Shows the most recent task for the logged-in user. |
-| **"Consistency Builds Mastery" Card** | [`MasteryCard.jsx`](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/features/dashboard/components/MasteryCard.jsx) | Hardcoded SVG polyline (`points="0,50 ... 200,26"`) and static text. | **Static / Placeholder**: No real mastery or streak calculation. |
-| **"Feature Shortcut Row"** | [`FeatureShortcutRow.jsx`](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/features/dashboard/components/FeatureShortcutRow.jsx) | Hardcoded array of 6 features (Notes, Topics, Quiz, Flashcards, Revision, Interview). | **Static**: Launches the most recent lecture directly at that specific tab. |
+| **"Lectures processed: 200"** | [`ProgressPanel.jsx:28`](../../frontend/src/features/dashboard/components/ProgressPanel.jsx#L28) | `deriveStats(recentLectures).lectures` where `recentLectures` is the array from `GET /lectures`. | **Derived**: Shows 200 because `GET /lectures` query is capped at `LIMIT 200`, and Demo User owns 388 legacy/test tasks. |
+| **"Study tools generated: 1000"** | [`ProgressPanel.jsx:38`](../../frontend/src/features/dashboard/components/ProgressPanel.jsx#L38) | `deriveStats(recentLectures).studyTools = lectures * 5` in `recentLectures.js:65`. | **Derived / Fabricated multiplier**: Assumes exactly 5 tools per completed lecture regardless of actual user engagement. |
+| **"Last activity: Sep 14"** | [`ProgressPanel.jsx:50`](../../frontend/src/features/dashboard/components/ProgressPanel.jsx#L50) | `formatWhen(recentLectures[0])` in `recentLectures.js:66`. | **Derived**: Formats the date of the newest task in the user's database history. |
+| **"Recent Lectures" Cards** | [`RecentLectures.jsx`](../../frontend/src/features/dashboard/components/RecentLectures.jsx) | `recentLectures.slice(0, 4)`. | **Real Database Records**: Displays actual rows from `tasks.db`. For Demo User, these contain previous automated test tasks with test video IDs (`secretB`, `dQw4w9WgXcQ`, etc.). |
+| **"Continue Learning" Card** | [`ContinueLearningCard.jsx`](../../frontend/src/features/dashboard/components/ContinueLearningCard.jsx) | `recentLectures[0]`. | **Real Database Record**: Shows the most recent task for the logged-in user. |
+| **"Consistency Builds Mastery" Card** | [`MasteryCard.jsx`](../../frontend/src/features/dashboard/components/MasteryCard.jsx) | Hardcoded SVG polyline (`points="0,50 ... 200,26"`) and static text. | **Static / Placeholder**: No real mastery or streak calculation. |
+| **"Feature Shortcut Row"** | [`FeatureShortcutRow.jsx`](../../frontend/src/features/dashboard/components/FeatureShortcutRow.jsx) | Hardcoded array of 6 features (Notes, Topics, Quiz, Flashcards, Revision, Interview). | **Static**: Launches the most recent lecture directly at that specific tab. |
 
 ---
 
@@ -163,7 +163,7 @@ The complete lifecycle from user input to frontend display is:
 * **NO**. There is currently **no dedicated dashboard stats API endpoint** (such as `GET /dashboard/stats` or `GET /users/me/stats`).
 
 ### Existing Related APIs:
-1. **`GET /lectures`** ([`backend/main.py:360`](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/backend/main.py#L360)):
+1. **`GET /lectures`** ([`backend/main.py:360`](../../backend/main.py#L360)):
    - **Method**: `GET`
    - **Auth**: `Authorization: Bearer <token>` (`get_current_user`)
    - **Query**: `SELECT * FROM tasks WHERE user_id = ? ORDER BY created_at DESC LIMIT 200`
@@ -196,14 +196,14 @@ The complete lifecycle from user input to frontend display is:
 
 | File Path | Component / Function | Current Behavior | Required Future Change |
 |---|---|---|---|
-| [`backend/main.py`](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/backend/main.py) | API Routes | Lacks dedicated dashboard statistics endpoint | Add `GET /dashboard/stats` or `GET /users/me/stats` returning aggregated user-specific metrics |
-| [`backend/services/task_repository.py`](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/backend/services/task_repository.py) | Repository queries | Only queries raw task rows with `LIMIT 200` | Add aggregated query functions (`get_user_dashboard_stats(user_id)`) computing total lectures, completed study packs, total study tools, quizzes taken, and actual activity history |
-| [`frontend/src/api/client.js`](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/api/client.js) | API Client | Only has `fetchUserLecturesApi` | Add `fetchDashboardStatsApi()` |
-| [`frontend/src/features/dashboard/lib/recentLectures.js`](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/features/dashboard/lib/recentLectures.js) | `deriveStats()` | Uses client-side math (`lectures * 5`) | Deprecate naive multiplier in favor of real backend statistics |
-| [`frontend/src/features/dashboard/components/ProgressPanel.jsx`](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/features/dashboard/components/ProgressPanel.jsx) | `ProgressPanel` | Consumes `deriveStats(recentLectures)` | Connect to real user statistics (with loading skeleton and real study engagement figures) |
-| [`frontend/src/features/dashboard/components/MasteryCard.jsx`](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/features/dashboard/components/MasteryCard.jsx) | `MasteryCard` | Hardcoded static SVG and copy | Make dynamic (e.g. display user's weekly streak, completed topics count, or mastery percentage) |
-| [`frontend/src/features/dashboard/DashboardHome.jsx`](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/frontend/src/features/dashboard/DashboardHome.jsx) | `DashboardHome` | Passes raw `recentLectures` down | Fetch and distribute real user analytics alongside lecture history |
-| [`backend/services/auth_service.py`](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/backend/services/auth_service.py) | `ensure_demo_user()` | Automatically assigns all historical unowned tasks to demo user | Provide clean sample lectures for demo user instead of assigning hundreds of noisy test runs |
+| [`backend/main.py`](../../backend/main.py) | API Routes | Lacks dedicated dashboard statistics endpoint | Add `GET /dashboard/stats` or `GET /users/me/stats` returning aggregated user-specific metrics |
+| [`backend/services/task_repository.py`](../../backend/services/task_repository.py) | Repository queries | Only queries raw task rows with `LIMIT 200` | Add aggregated query functions (`get_user_dashboard_stats(user_id)`) computing total lectures, completed study packs, total study tools, quizzes taken, and actual activity history |
+| [`frontend/src/api/client.js`](../../frontend/src/api/client.js) | API Client | Only has `fetchUserLecturesApi` | Add `fetchDashboardStatsApi()` |
+| [`frontend/src/features/dashboard/lib/recentLectures.js`](../../frontend/src/features/dashboard/lib/recentLectures.js) | `deriveStats()` | Uses client-side math (`lectures * 5`) | Deprecate naive multiplier in favor of real backend statistics |
+| [`frontend/src/features/dashboard/components/ProgressPanel.jsx`](../../frontend/src/features/dashboard/components/ProgressPanel.jsx) | `ProgressPanel` | Consumes `deriveStats(recentLectures)` | Connect to real user statistics (with loading skeleton and real study engagement figures) |
+| [`frontend/src/features/dashboard/components/MasteryCard.jsx`](../../frontend/src/features/dashboard/components/MasteryCard.jsx) | `MasteryCard` | Hardcoded static SVG and copy | Make dynamic (e.g. display user's weekly streak, completed topics count, or mastery percentage) |
+| [`frontend/src/features/dashboard/DashboardHome.jsx`](../../frontend/src/features/dashboard/DashboardHome.jsx) | `DashboardHome` | Passes raw `recentLectures` down | Fetch and distribute real user analytics alongside lecture history |
+| [`backend/services/auth_service.py`](../../backend/services/auth_service.py) | `ensure_demo_user()` | Automatically assigns all historical unowned tasks to demo user | Provide clean sample lectures for demo user instead of assigning hundreds of noisy test runs |
 
 ---
 

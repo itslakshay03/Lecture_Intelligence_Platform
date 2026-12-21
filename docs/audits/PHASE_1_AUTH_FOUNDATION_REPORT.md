@@ -29,32 +29,32 @@
 ## 2. Files Modified and Created
 
 ### Files Modified:
-1. [backend/config.py](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/backend/config.py)
+1. [backend/config.py](../../backend/config.py)
    * Added `JWT_SECRET_KEY`, `JWT_ALGORITHM`, `ACCESS_TOKEN_EXPIRE_DAYS`.
    * Added legacy demo user configuration: `DEMO_USER_EMAIL`, `DEMO_USER_NAME`, `DEMO_USER_PASSWORD`, `DEMO_USER_ID`, `AUTO_MIGRATE_LEGACY_TASKS`.
-2. [backend/.env.example](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/backend/.env.example)
+2. [backend/.env.example](../../backend/.env.example)
    * Added documented placeholders for JWT configuration and demo credentials.
-3. [backend/requirements.txt](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/backend/requirements.txt)
+3. [backend/requirements.txt](../../backend/requirements.txt)
    * Added `pyjwt>=2.8.0`.
-4. [backend/services/task_repository.py](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/backend/services/task_repository.py)
+4. [backend/services/task_repository.py](../../backend/services/task_repository.py)
    * Added `_AUTH_COLUMNS = {"user_id": "TEXT", "title": "TEXT"}`.
    * Extended `initialize_database()` to create `users` table and index, ensure columns on `tasks`, and create `idx_tasks_user_id`.
    * Updated `create_task()` and `update_task()` to accept optional `user_id` and `title`.
    * Added repository functions: `create_user`, `get_user_by_id`, `get_user_by_email`, `create_or_update_legacy_demo_user`, `assign_task_to_user`, `assign_unowned_tasks_to_user`, `list_user_tasks`, `verify_task_ownership`, and `get_task_for_user`.
-5. [backend/main.py](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/backend/main.py)
+5. [backend/main.py](../../backend/main.py)
    * Added `ensure_demo_user()` call inside startup lifespan after `initialize_database()`.
 
 ### Files Created:
-1. [backend/services/auth_service.py](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/backend/services/auth_service.py)
+1. [backend/services/auth_service.py](../../backend/services/auth_service.py)
    * Implements password hashing (`hash_password`, `verify_password`, `validate_password_strength`).
    * Implements JWT token generation and decoding (`create_access_token`, `decode_access_token`).
    * Implements FastAPI dependencies (`get_current_user`, `get_optional_current_user`).
    * Implements demo user seeding and unowned legacy task migration (`ensure_demo_user`).
-2. [backend/tests/test_auth_foundation.py](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/backend/tests/test_auth_foundation.py)
+2. [backend/tests/test_auth_foundation.py](../../backend/tests/test_auth_foundation.py)
    * Automated test suite with 15 test cases covering password security, token lifecycle, user creation, duplicate rejection, database migration idempotency, legacy data preservation, and FastAPI auth dependency.
-3. [docs/audits/AUTHENTICATION_USER_DATA_AUDIT.md](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/docs/audits/AUTHENTICATION_USER_DATA_AUDIT.md)
+3. [docs/audits/AUTHENTICATION_USER_DATA_AUDIT.md](../../docs/audits/AUTHENTICATION_USER_DATA_AUDIT.md)
    * Comprehensive baseline read-only audit report.
-4. [docs/audits/PHASE_1_AUTH_FOUNDATION_REPORT.md](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/docs/audits/PHASE_1_AUTH_FOUNDATION_REPORT.md)
+4. [docs/audits/PHASE_1_AUTH_FOUNDATION_REPORT.md](../../docs/audits/PHASE_1_AUTH_FOUNDATION_REPORT.md)
    * This report.
 
 ---
@@ -126,7 +126,7 @@
 
 ## 7. Testing & Verification Results
 
-### New Tests Added ([backend/tests/test_auth_foundation.py](file:///c:/Users/LAKSHAY%20ANAND/OneDrive/Desktop/lecture-intelligence-platform/backend/tests/test_auth_foundation.py)):
+### New Tests Added ([backend/tests/test_auth_foundation.py](../../backend/tests/test_auth_foundation.py)):
 1. `test_password_hashing_produces_distinct_hashes` — **PASS**
 2. `test_correct_password_verifies_successfully` — **PASS**
 3. `test_incorrect_password_fails` — **PASS**

@@ -2,6 +2,7 @@ import os
 import hmac
 import hashlib
 import logging
+import secrets
 from datetime import datetime, timezone, timedelta
 from typing import Optional, Dict, Any, Tuple
 import jwt
@@ -209,7 +210,39 @@ async def get_optional_current_user(
 
 
 # =====================================================================
-# 4. Legacy Data Preservation & Demo User Seeding
+# 4. Account Lifecycle Tokens (password reset, email verification)
+# =====================================================================
+
+def generate_account_token() -> str:
+    """A URL-safe, single-use secret for reset and verification links."""
+    return secrets.token_urlsafe(32)
+
+
+def hash_account_token(token: str) -> str:
+    """SHA-256 of the token. Only this hash is stored, never the token itself."""
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def account_token_expiry(minutes: int = 30) -> str:
+    """ISO timestamp `minutes` from now (UTC), for token expiry columns."""
+    return (datetime.now(timezone.utc) + timedelta(minutes=minutes)).isoformat()
+
+
+def is_expired(iso_timestamp: Optional[str]) -> bool:
+    """True when an ISO timestamp is in the past or unparseable."""
+    if not iso_timestamp:
+        return True
+    try:
+        parsed = datetime.fromisoformat(iso_timestamp)
+    except ValueError:
+        return True
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed <= datetime.now(timezone.utc)
+
+
+# =====================================================================
+# 5. Legacy Data Preservation & Demo User Seeding
 # =====================================================================
 
 DEMO_SEEDED_LECTURES = [
@@ -260,6 +293,10 @@ def ensure_demo_user() -> Dict[str, Any]:
             salt=salt,
             user_id=DEMO_USER_ID,
         )
+        # The seeded demo account is trusted by definition; it should never show
+        # the "verify your email" banner in a presentation or demo.
+        from services.task_repository import set_user_email_verified
+        set_user_email_verified(user["id"], True)
 
         # Seed curated demo lectures idempotently. Never prune other rows here:
         # Demo Student is an actual interactive account in local deployments,
