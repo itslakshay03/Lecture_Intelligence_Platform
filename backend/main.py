@@ -7,11 +7,15 @@ import json
 import threading
 from pathlib import Path
 from contextlib import asynccontextmanager
+from concurrent.futures import ThreadPoolExecutor
 from typing import List, Dict, Any, Optional
-from fastapi import FastAPI, HTTPException, BackgroundTasks, Depends, status
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, BackgroundTasks, Depends, Request, status
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
+from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
+from slowapi.util import get_remote_address
 
 # Setup system-wide logger configuration (Server Reloaded)
 logging.basicConfig(
@@ -74,6 +78,16 @@ def _load_verified_cache(video_id: str, *, require_provenance: bool) -> Optional
 
 # Central config variables
 from config import OUTPUT_DIR, BASE_DIR, CORS_ORIGINS
+from config import (
+    RATE_LIMIT_ENABLED,
+    AUTH_RATE_LIMIT,
+    YOUTUBE_RATE_LIMIT,
+    MAX_CONCURRENT_LECTURES,
+    MAX_IN_FLIGHT_PER_USER,
+    PASSWORD_RESET_TOKEN_MINUTES,
+    EMAIL_VERIFICATION_TOKEN_HOURS,
+)
+from services import email_service
 from services.transcript import get_transcript
 from services.ai import generate_notes
 from services import frames as frame_notes_service
@@ -105,6 +119,18 @@ from services.task_repository import (
     get_user_learning_progress,
     get_cached_study_pack_title,
     resolve_task_title,
+    count_tasks_for_video,
+    create_password_reset_token,
+    get_password_reset_token,
+    mark_password_reset_token_used,
+    create_email_verification_token,
+    get_email_verification_token,
+    mark_email_verification_token_used,
+    update_user_password,
+    set_user_email_verified,
+    is_user_email_verified,
+    delete_user_account,
+    purge_expired_account_tokens,
 )
 from services.auth_service import (
     hash_password,
@@ -113,6 +139,11 @@ from services.auth_service import (
     create_access_token,
     get_current_user,
     ensure_demo_user,
+    decode_access_token,
+    generate_account_token,
+    hash_account_token,
+    account_token_expiry,
+    is_expired,
 )
 from prompts.smart import PROMPT_VERSION  # Phase 4 research instrumentation
 
@@ -132,6 +163,10 @@ async def lifespan(app: FastAPI):
     logger.info("Starting up FastAPI application...")
     initialize_database()
     try:
+        purge_expired_account_tokens()
+    except Exception as e:
+        logger.warning(f"Failed to purge expired account tokens on startup: {e}")
+    try:
         from services.auth_service import ensure_demo_user
         ensure_demo_user()
     except Exception as e:
@@ -147,6 +182,9 @@ async def lifespan(app: FastAPI):
         logger.warning(f"Failed to reset interrupted tasks on startup: {e}")
     yield
     logger.info("Shutting down FastAPI application...")
+    # Queued lectures are not started after shutdown; running ones finish or die
+    # with the process. Their tasks are reset to failed on the next startup.
+    _lecture_executor.shutdown(wait=False, cancel_futures=True)
 
 app = FastAPI(
     title="Lecture Intelligence Platform API",
@@ -154,12 +192,137 @@ app = FastAPI(
     lifespan=lifespan
 )
 
+
+# --------------------------------------------------------------------------
+# Abuse protection
+#
+# Credential endpoints are limited per client IP; starting a lecture is limited
+# per authenticated user. Both return a JSON 429 with a Retry-After header.
+# `RATE_LIMIT_ENABLED=false` turns the limiter off (the test suite does this so
+# the tests are not flaky and stay independent of the wall clock).
+# --------------------------------------------------------------------------
+def _retry_after_seconds(detail: str) -> int:
+    lowered = str(detail).lower()
+    if "day" in lowered:
+        return 86400
+    if "hour" in lowered:
+        return 3600
+    if "second" in lowered:
+        return 10
+    return 60
+
+
+def rate_limit_exceeded_handler(request: Request, exc: RateLimitExceeded) -> JSONResponse:
+    """One clear 429 body for every limited endpoint."""
+    detail = getattr(exc, "detail", "") or "rate limit exceeded"
+    retry_after = _retry_after_seconds(detail)
+    return JSONResponse(
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        content={
+            "detail": f"Too many requests ({detail}). Please wait before trying again.",
+            "retry_after_seconds": retry_after,
+        },
+        headers={"Retry-After": str(retry_after)},
+    )
+
+
+def user_or_ip_key(request: Request) -> str:
+    """Rate-limit key: the authenticated user when a valid JWT is present, else the IP."""
+    authorization = request.headers.get("authorization", "")
+    if authorization.lower().startswith("bearer "):
+        token = authorization.split(" ", 1)[1].strip()
+        try:
+            payload = decode_access_token(token)
+            user_id = payload.get("sub")
+            if user_id:
+                return f"user:{user_id}"
+        except HTTPException:
+            pass
+    return f"ip:{get_remote_address(request)}"
+
+
+# headers_enabled stays False: it makes slowapi write X-RateLimit-* headers onto
+# a Response object the endpoint must accept and return, and every endpoint here
+# returns a plain dict. The 429 body and its Retry-After header still carry
+# everything a client needs.
+limiter = Limiter(
+    key_func=get_remote_address,
+    enabled=RATE_LIMIT_ENABLED,
+    headers_enabled=False,
+)
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
+
+# Lectures run on a bounded pool: at most MAX_CONCURRENT_LECTURES at a time
+# across the whole server, so a small host cannot be OOM'd by a queue of
+# lecture jobs. Extra requests wait in the pool's queue, not in memory-heavy
+# parallel workers.
+_lecture_executor = ThreadPoolExecutor(
+    max_workers=MAX_CONCURRENT_LECTURES,
+    thread_name_prefix="lecture-worker",
+)
+
+# Per-user in-flight accounting. A lecture slot is reserved before the job is
+# queued and released when the job finishes, so one account can never have more
+# than MAX_IN_FLIGHT_PER_USER lectures queued or running. Counted in memory on
+# purpose: a task row left "pending" by a crash must not block the account
+# forever after a restart.
+_inflight_lock = threading.Lock()
+_inflight_by_user: Dict[str, int] = {}
+
+
+def _inflight_count(user_id: str) -> int:
+    with _inflight_lock:
+        return _inflight_by_user.get(user_id, 0)
+
+
+def _reserve_lecture_slot(user_id: str) -> bool:
+    """Claim one in-flight slot for a user. False when the cap is reached."""
+    with _inflight_lock:
+        current = _inflight_by_user.get(user_id, 0)
+        if current >= MAX_IN_FLIGHT_PER_USER:
+            return False
+        _inflight_by_user[user_id] = current + 1
+        return True
+
+
+def _release_lecture_slot(user_id: str) -> None:
+    with _inflight_lock:
+        remaining = _inflight_by_user.get(user_id, 0) - 1
+        if remaining > 0:
+            _inflight_by_user[user_id] = remaining
+        else:
+            _inflight_by_user.pop(user_id, None)
+
+
+def _too_many_lectures_in_flight() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        detail=(
+            "You already have a lecture processing. Wait for it to finish "
+            "before starting another."
+        ),
+        headers={"Retry-After": "60"},
+    )
+
+
+def _run_lecture_job(worker, task_id: str, url: str, force_refresh: bool, user_id: str) -> None:
+    """Runs one lecture on the pool thread and always frees the user's slot.
+
+    `worker` is passed in rather than looked up when the thread starts, so the
+    exact pipeline captured when the job was queued is the one that runs.
+    """
+    try:
+        worker(task_id, url, force_refresh, user_id)
+    finally:
+        _release_lecture_slot(user_id)
+
 # CORS middleware configuration.
-# allow_credentials must stay False while allow_origins is the "*" wildcard:
-# the combination makes Starlette echo any caller's Origin back with
-# Access-Control-Allow-Credentials: true. This API uses no cookies/auth, so the
-# token-less frontend is unaffected. To use cookie auth later, replace "*" with
-# an explicit origin allow-list and set allow_credentials=True.
+# The default is an explicit list of local development origins, never the "*"
+# wildcard: a wildcard lets any website call this API from a visitor's browser.
+# Deployments set CORS_ORIGINS to their real frontend origin(s).
+# allow_credentials stays False because the API authenticates with a Bearer
+# token rather than cookies.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,
@@ -199,6 +362,28 @@ class LoginRequest(BaseModel):
 
 class ClaimLocalRequest(BaseModel):
     task_ids: List[str]
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: str
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str
+    new_password: str
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str
+
+
+class VerifyEmailRequest(BaseModel):
+    token: str
+
+
+class DeleteAccountRequest(BaseModel):
+    password: str
 
 class LearningActivityRequest(BaseModel):
     activity_type: str
@@ -571,25 +756,116 @@ def home():
     return {"message": "Lecture Intelligence Platform API Running 🚀"}
 
 
+@app.get("/health")
+def health_check():
+    """
+    Liveness + readiness probe. Confirms the process is up and SQLite answers
+    a query, which is what every other endpoint depends on.
+    """
+    try:
+        from services.task_repository import _get_connection
+        with _get_connection() as conn:
+            conn.execute("SELECT 1").fetchone()
+    except Exception as exc:  # noqa: BLE001 - any DB failure means "not ready"
+        logger.error("Health check failed: database ping error: %s", exc)
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={"status": "degraded", "database": "unavailable"},
+        )
+    return {"status": "ok", "database": "ok"}
+
+
+# --------------------------------------------------------------------------
+# Account helpers (safe profile shape, verification mail)
+# --------------------------------------------------------------------------
+
+def _public_user(user: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """The only user fields the API ever returns."""
+    if not user:
+        return None
+    return {
+        "id": user.get("id"),
+        "name": user.get("name"),
+        "email": user.get("email"),
+        "created_at": user.get("created_at"),
+        "updated_at": user.get("updated_at"),
+        "email_verified": is_user_email_verified(user),
+    }
+
+
+def _issue_verification_email(user: Dict[str, Any]) -> bool:
+    """
+    Creates a single-use verification token and tries to mail the link.
+    A mail failure is logged, never raised: registration must still succeed
+    because email verification is deliberately non-blocking.
+    """
+    try:
+        token = generate_account_token()
+        create_email_verification_token(
+            user["id"],
+            hash_account_token(token),
+            account_token_expiry(EMAIL_VERIFICATION_TOKEN_HOURS * 60),
+        )
+        return email_service.send_verification_email(
+            user["email"],
+            user["name"],
+            email_service.build_verify_url(token),
+            EMAIL_VERIFICATION_TOKEN_HOURS,
+        )
+    except Exception as exc:  # noqa: BLE001 - mail/token problems are non-fatal
+        logger.warning("Could not issue verification email for %s: %s", user.get("email"), exc)
+        return False
+
+
+def _remove_orphaned_lecture_files(video_ids: List[str]) -> int:
+    """
+    Deletes generated study-pack files for videos that no account references
+    any more. A study pack is shared by video id, so a file is only removed
+    once no remaining task row points at it.
+    """
+    import shutil
+    removed = 0
+    for video_id in video_ids:
+        try:
+            if count_tasks_for_video(video_id) > 0:
+                continue
+            for suffix in (".json", ".pdf"):
+                path = OUTPUT_DIR / f"{video_id}{suffix}"
+                if path.exists():
+                    path.unlink()
+                    removed += 1
+            frames_dir = OUTPUT_DIR / "frames" / video_id
+            if frames_dir.is_dir():
+                shutil.rmtree(frames_dir, ignore_errors=True)
+        except OSError as exc:
+            logger.warning("Could not remove generated files for video %s: %s", video_id, exc)
+    return removed
+
+
 # --------------------------------------------------------------------------
 # Authentication Endpoints (Phase 2)
 # --------------------------------------------------------------------------
 
 @app.post("/auth/register", status_code=status.HTTP_201_CREATED)
-def register_user(request: RegisterRequest):
+@limiter.limit(AUTH_RATE_LIMIT)
+def register_user(request: Request, payload: RegisterRequest):
     """
     Registers a new user account and returns an access token with safe profile.
+
+    Email verification is non-blocking: the account is usable immediately and a
+    verification link is mailed in the background. The UI shows a banner until
+    the address is confirmed.
     """
-    name = request.name.strip()
-    email = request.email.strip().lower()
-    password = request.password
+    name = payload.name.strip()
+    email = payload.email.strip().lower()
+    password = payload.password
 
     if not name or len(name) < 2:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Name must be at least 2 characters long."
         )
-    
+
     if not email or "@" not in email or "." not in email:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -614,21 +890,24 @@ def register_user(request: RegisterRequest):
     except ValueError as ve:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(ve))
 
+    verification_sent = _issue_verification_email(user)
     token = create_access_token(user["id"], user["email"], user["name"])
     return {
         "token": token,
         "token_type": "bearer",
-        "user": user,
+        "user": _public_user(user),
+        "verification_email_sent": verification_sent,
     }
 
 
 @app.post("/auth/login")
-def login_user(request: LoginRequest):
+@limiter.limit(AUTH_RATE_LIMIT)
+def login_user(request: Request, payload: LoginRequest):
     """
     Authenticates user credentials and returns an access token with safe profile.
     """
-    email = request.email.strip().lower()
-    password = request.password
+    email = payload.email.strip().lower()
+    password = payload.password
 
     if not email or not password:
         raise HTTPException(
@@ -646,18 +925,11 @@ def login_user(request: LoginRequest):
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    safe_user = {
-        "id": user["id"],
-        "name": user["name"],
-        "email": user["email"],
-        "created_at": user["created_at"],
-        "updated_at": user.get("updated_at"),
-    }
     token = create_access_token(user["id"], user["email"], user["name"])
     return {
         "token": token,
         "token_type": "bearer",
-        "user": safe_user,
+        "user": _public_user(user),
     }
 
 
@@ -666,7 +938,7 @@ def get_current_user_profile(current_user: Dict[str, Any] = Depends(get_current_
     """
     Returns the currently authenticated user's safe profile.
     """
-    return {"user": current_user}
+    return {"user": _public_user(current_user)}
 
 
 @app.post("/auth/logout")
@@ -675,6 +947,194 @@ def logout_user(current_user: Dict[str, Any] = Depends(get_current_user)):
     Stateless JWT logout acknowledgment. Client removes local token.
     """
     return {"message": "Logged out successfully."}
+
+
+@app.post("/auth/forgot-password")
+@limiter.limit(AUTH_RATE_LIMIT)
+def forgot_password(request: Request, payload: ForgotPasswordRequest):
+    """
+    Starts the password reset flow. Always answers with the same generic
+    message so the endpoint cannot be used to discover which emails exist.
+    """
+    generic = {"message": "If an account with that email exists, a reset link has been sent."}
+    email = (payload.email or "").strip().lower()
+    if not email or "@" not in email:
+        return generic
+
+    user = get_user_by_email(email)
+    if not user:
+        logger.info("Password reset requested for unknown email.")
+        return generic
+
+    try:
+        token = generate_account_token()
+        create_password_reset_token(
+            user["id"],
+            hash_account_token(token),
+            account_token_expiry(PASSWORD_RESET_TOKEN_MINUTES),
+        )
+        email_service.send_password_reset_email(
+            user["email"],
+            user["name"],
+            email_service.build_reset_url(token),
+            PASSWORD_RESET_TOKEN_MINUTES,
+        )
+    except Exception as exc:  # noqa: BLE001 - never leak internals to the caller
+        logger.error("Password reset flow failed for user %s: %s", user.get("id"), exc)
+
+    return generic
+
+
+@app.post("/auth/reset-password")
+@limiter.limit(AUTH_RATE_LIMIT)
+def reset_password(request: Request, payload: ResetPasswordRequest):
+    """
+    Completes the reset flow with a single-use token. Tokens are stored hashed,
+    expire after PASSWORD_RESET_TOKEN_MINUTES, and are invalidated on use.
+    """
+    token = (payload.token or "").strip()
+    invalid = HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail="This reset link is invalid or has expired. Request a new one.",
+    )
+    if not token:
+        raise invalid
+
+    try:
+        validate_password_strength(payload.new_password)
+    except ValueError as ve:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
+
+    row = get_password_reset_token(hash_account_token(token))
+    if not row or row.get("used_at") or is_expired(row.get("expires_at")):
+        raise invalid
+
+    p_hash, salt = hash_password(payload.new_password)
+    if not update_user_password(row["user_id"], p_hash, salt):
+        raise invalid
+    mark_password_reset_token_used(row["id"])
+    logger.info("Password reset completed for user %s.", row["user_id"])
+    return {"message": "Password updated. You can sign in with your new password."}
+
+
+@app.post("/auth/change-password")
+def change_password(
+    payload: ChangePasswordRequest,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """
+    Changes the password of the signed-in user after verifying the current one.
+    """
+    user = get_user_by_id(current_user["id"], include_secrets=True)
+    if not user or not verify_password(
+        payload.current_password, user.get("password_hash", ""), user.get("salt", "")
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Your current password is incorrect.",
+        )
+
+    try:
+        validate_password_strength(payload.new_password)
+    except ValueError as ve:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
+
+    if payload.new_password == payload.current_password:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="The new password must be different from the current one.",
+        )
+
+    p_hash, salt = hash_password(payload.new_password)
+    update_user_password(user["id"], p_hash, salt)
+    return {"message": "Password changed successfully."}
+
+
+@app.post("/auth/verify-email")
+@limiter.limit(AUTH_RATE_LIMIT)
+def verify_email(request: Request, payload: VerifyEmailRequest):
+    """
+    Confirms an email address with a single-use verification token.
+    """
+    token = (payload.token or "").strip()
+    invalid = HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail="This verification link is invalid or has expired. Request a new one.",
+    )
+    if not token:
+        raise invalid
+
+    row = get_email_verification_token(hash_account_token(token))
+    if not row or row.get("used_at") or is_expired(row.get("expires_at")):
+        raise invalid
+
+    if not set_user_email_verified(row["user_id"], True):
+        raise invalid
+    mark_email_verification_token_used(row["id"])
+    user = get_user_by_id(row["user_id"])
+    return {"message": "Email verified.", "user": _public_user(user)}
+
+
+@app.post("/auth/resend-verification")
+@limiter.limit("3/hour", key_func=user_or_ip_key)
+def resend_verification(
+    request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """
+    Sends a fresh verification link to the signed-in user.
+    """
+    if is_user_email_verified(current_user):
+        return {
+            "message": "This email address is already verified.",
+            "email_verified": True,
+            "email_sent": False,
+        }
+    sent = _issue_verification_email(current_user)
+    return {
+        "message": (
+            "Verification email sent."
+            if sent
+            else "Could not send the verification email right now. Please try again later."
+        ),
+        "email_verified": False,
+        "email_sent": sent,
+    }
+
+
+@app.post("/auth/account/delete")
+def delete_account(
+    payload: DeleteAccountRequest,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """
+    Permanently deletes the account: the user row, their lectures, learning
+    activity, outstanding tokens, and generated study-pack files that no other
+    account still uses. Requires the password as confirmation.
+    """
+    user = get_user_by_id(current_user["id"], include_secrets=True)
+    if not user or not verify_password(
+        payload.password, user.get("password_hash", ""), user.get("salt", "")
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Password is incorrect. Account was not deleted.",
+        )
+
+    removed = delete_user_account(user["id"])
+    deleted_files = _remove_orphaned_lecture_files(removed["video_ids"])
+    logger.info(
+        "Account %s deleted: %s tasks, %s videos, %s files removed.",
+        user["id"],
+        len(removed["task_ids"]),
+        len(removed["video_ids"]),
+        deleted_files,
+    )
+    return {
+        "message": "Your account and its data have been deleted.",
+        "deleted_lectures": len(removed["task_ids"]),
+        "deleted_files": deleted_files,
+    }
 
 
 # --------------------------------------------------------------------------
@@ -831,8 +1291,10 @@ def get_learning_progress(current_user: Dict[str, Any] = Depends(get_current_use
 # --------------------------------------------------------------------------
 
 @app.post("/youtube", status_code=202)
+@limiter.limit(YOUTUBE_RATE_LIMIT, key_func=user_or_ip_key)
 def start_notes_generation(
-    request: YouTubeRequest,
+    request: Request,
+    payload: YouTubeRequest,
     background_tasks: BackgroundTasks,
     current_user: Dict[str, Any] = Depends(get_current_user),
 ):
@@ -840,19 +1302,23 @@ def start_notes_generation(
     Endpoint that accepts YouTube URL requests and initializes background execution.
     Returns task tracker ID immediately to prevent request timeouts.
     Requires authentication; task is associated with current_user.
+
+    Two guards protect a small host: a per-user daily limit on starting
+    lectures, and a per-user in-flight cap so one account cannot queue an
+    unlimited number of jobs.
     """
     task_id = str(uuid.uuid4())
-    logger.info(f"Received request for URL: {request.url} from user {current_user['id']}. Created task: {task_id}")
+    logger.info(f"Received request for URL: {payload.url} from user {current_user['id']}. Created task: {task_id}")
 
     from services.transcript import extract_video_id
     try:
-        video_id = extract_video_id(request.url)
+        video_id = extract_video_id(payload.url)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     # Reopening an already-generated video must not create another library
     # card. Reuse the owner's completed task while its verified cache exists.
-    if not request.force_refresh:
+    if not payload.force_refresh:
         from services.task_repository import get_latest_completed_task_for_user_video
         existing_task = get_latest_completed_task_for_user_video(current_user["id"], video_id)
         cached_pack = _load_verified_cache(video_id, require_provenance=True)
@@ -868,11 +1334,14 @@ def start_notes_generation(
                 "status_url": f"/tasks/{existing_task['task_id']}",
             }
 
+    if _inflight_count(current_user["id"]) >= MAX_IN_FLIGHT_PER_USER:
+        raise _too_many_lectures_in_flight()
+
     try:
         create_task(
             task_id,
             status="pending",
-            url=request.url,
+            url=payload.url,
             user_id=current_user["id"],
             video_id=video_id,
         )
@@ -883,9 +1352,9 @@ def start_notes_generation(
     # Synchronous cache check pre-flight optimization
     try:
         cached_pdf_path = OUTPUT_DIR / f"{video_id}.pdf"
-        
+
         cached_pack = _load_verified_cache(video_id, require_provenance=True)
-        if not request.force_refresh and cached_pack is not None:
+        if not payload.force_refresh and cached_pack is not None:
             logger.info(f"Sync Cache Hit! Video {video_id} already cached. Completing task immediately.")
             update_task(
                 task_id,
@@ -906,16 +1375,46 @@ def start_notes_generation(
         # Ignore check exceptions (malformed URLs will be validated in background worker)
         logger.debug(f"Pre-flight cache check skipped: {ce}")
 
-    # Launch background worker in a detached daemon thread so POST /youtube returns instantly (2ms)
-    # without tying execution to Starlette/AnyIO request lifecycle
-    import threading
-    thread = threading.Thread(
-        target=process_youtube_video,
-        args=(task_id, request.url, request.force_refresh, current_user["id"]),
-        daemon=True
-    )
-    thread.start()
-    
+    # Queue the work on the bounded pool so the response returns immediately
+    # while the server never runs more than MAX_CONCURRENT_LECTURES jobs at
+    # once. Jobs beyond that wait in the queue with status "pending".
+    # Reserve the account's slot here, at the last moment before the job is
+    # queued: every earlier return (library reuse, cache hit) must not consume
+    # it, and a rejected reservation must not leave a task row behind.
+    if not _reserve_lecture_slot(current_user["id"]):
+        update_task(
+            task_id,
+            status="failed",
+            error="Another lecture was already in flight.",
+            message="Another lecture is already processing.",
+            user_id=current_user["id"],
+        )
+        raise _too_many_lectures_in_flight()
+
+    try:
+        _lecture_executor.submit(
+            _run_lecture_job,
+            process_youtube_video,
+            task_id,
+            payload.url,
+            payload.force_refresh,
+            current_user["id"],
+        )
+    except RuntimeError as exc:  # pool already shut down (server stopping)
+        _release_lecture_slot(current_user["id"])
+        update_task(
+            task_id,
+            status="failed",
+            error="Server is shutting down.",
+            message="Task could not be queued.",
+            user_id=current_user["id"],
+        )
+        logger.error("Could not queue lecture task %s: %s", task_id, exc)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The server is shutting down. Try again in a moment.",
+        ) from exc
+
     return {
         "task_id": task_id,
         "status": "pending",

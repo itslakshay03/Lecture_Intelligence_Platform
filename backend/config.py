@@ -46,8 +46,53 @@ if IS_PRODUCTION and (JWT_SECRET_KEY == DEFAULT_DEV_JWT_SECRET or len(JWT_SECRET
     )
 
 # CORS Configuration
-raw_cors = os.getenv("CORS_ORIGINS", "*")
-CORS_ORIGINS = [o.strip() for o in raw_cors.split(",") if o.strip()]
+# Never default to the "*" wildcard: that lets any website call this API with a
+# visitor's browser. Local Vite/preview origins are allowed out of the box and
+# production deployments set CORS_ORIGINS to their real frontend origin(s).
+DEFAULT_DEV_ORIGINS = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:4173",
+    "http://127.0.0.1:4173",
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+]
+raw_cors = os.getenv("CORS_ORIGINS", "")
+CORS_ORIGINS = [o.strip() for o in raw_cors.split(",") if o.strip()] or list(DEFAULT_DEV_ORIGINS)
+
+# ---------------------------------------------------------------------------
+# Abuse protection: rate limits and processing concurrency. A small host must
+# not be able to be OOM'd by one account queueing many lectures.
+# ---------------------------------------------------------------------------
+RATE_LIMIT_ENABLED = os.getenv("RATE_LIMIT_ENABLED", "true").lower() in ("true", "1", "yes")
+# Per-IP limit for the credential endpoints (login, register, password reset).
+AUTH_RATE_LIMIT = os.getenv("AUTH_RATE_LIMIT", "10/minute")
+# Per-user limit for starting a new lecture (keys on the JWT subject).
+YOUTUBE_RATE_LIMIT = os.getenv("YOUTUBE_RATE_LIMIT", "5/day")
+# Lectures processed at the same time across the whole server.
+MAX_CONCURRENT_LECTURES = max(1, int(os.getenv("MAX_CONCURRENT_LECTURES", "2")))
+# Lectures one account may have queued or processing at the same time.
+MAX_IN_FLIGHT_PER_USER = max(1, int(os.getenv("MAX_IN_FLIGHT_PER_USER", "1")))
+
+# ---------------------------------------------------------------------------
+# Account emails (password reset, email verification).
+# Brevo's SMTP relay (smtp-relay.brevo.com:587) works here; so does any other
+# SMTP server. With no SMTP_* configured the app logs the message instead of
+# sending it, so local development and the demo keep working without secrets.
+# ---------------------------------------------------------------------------
+PUBLIC_APP_URL = os.getenv("PUBLIC_APP_URL", "http://localhost:5173").rstrip("/")
+SMTP_HOST = os.getenv("SMTP_HOST", "").strip()
+SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
+SMTP_USERNAME = os.getenv("SMTP_USERNAME", "").strip()
+SMTP_PASSWORD = os.getenv("SMTP_PASSWORD", "")
+SMTP_FROM_EMAIL = os.getenv("SMTP_FROM_EMAIL", "").strip()
+SMTP_FROM_NAME = os.getenv("SMTP_FROM_NAME", "LectraAI").strip() or "LectraAI"
+SMTP_USE_TLS = os.getenv("SMTP_USE_TLS", "true").lower() in ("true", "1", "yes")
+EMAIL_DELIVERY_CONFIGURED = bool(SMTP_HOST and SMTP_FROM_EMAIL)
+
+# Token lifetimes for the account flows.
+PASSWORD_RESET_TOKEN_MINUTES = max(1, int(os.getenv("PASSWORD_RESET_TOKEN_MINUTES", "30")))
+EMAIL_VERIFICATION_TOKEN_HOURS = max(1, int(os.getenv("EMAIL_VERIFICATION_TOKEN_HOURS", "48")))
 
 # Legacy / Demo User Configuration
 DEMO_USER_EMAIL = os.getenv("DEMO_USER_EMAIL", "demo@lectra.ai").strip().lower()

@@ -35,6 +35,18 @@ def _write_verified_pack(video_id, pdf_path=None):
     return Path(target_pdf), json_path
 
 @pytest.fixture(autouse=True)
+def _stub_lecture_worker(monkeypatch):
+    """Keep the real lecture pipeline out of these tests.
+
+    A real worker would download and transcribe a video, which needs the
+    network and would hold the demo account's single in-flight lecture slot
+    for the whole session.
+    """
+    monkeypatch.setattr("main.process_youtube_video", lambda *a, **k: None)
+    yield
+
+
+@pytest.fixture(autouse=True)
 def setup_test_db():
     """
     Ensure the test database matches the required schema structure before running each test.
@@ -187,7 +199,7 @@ def test_download_non_completed_task():
     # Cleanup
     delete_task(task_id)
 
-def test_cache_hit_and_miss_behavior():
+def test_cache_hit_and_miss_behavior(wait_for_lecture_slot):
     """
     Verifies that cache-miss processes tasks in background while cache-hits complete immediately.
     """
@@ -209,7 +221,9 @@ def test_cache_hit_and_miss_behavior():
     # 2. Write a complete, identity-verified cache entry.
     _write_verified_pack(video_id, cached_pdf_path)
         
-    # 3. Hit Scenario (file exists)
+    # 3. Hit Scenario (file exists). Wait for the first job's in-flight slot so
+    # the per-user cap does not reject this second submission.
+    wait_for_lecture_slot()
     response_hit = client.post("/youtube", json={"url": f"https://www.youtube.com/watch?v={video_id}"})
     assert response_hit.status_code == 202
     data_hit = response_hit.json()

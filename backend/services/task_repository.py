@@ -95,6 +95,14 @@ _IDENTITY_COLUMNS = {
     "source_url": "TEXT",
 }
 
+# Account lifecycle columns on `users`, added additively. `email_verified` is
+# NULL for accounts created before email verification existed; the API treats
+# NULL as "not verified" so those accounts simply see the verify banner.
+_ACCOUNT_COLUMNS = {
+    "email_verified": "INTEGER",
+    "email_verified_at": "TEXT",
+}
+
 
 def _ensure_columns(conn: sqlite3.Connection, table: str, columns: dict) -> None:
     """
@@ -127,7 +135,27 @@ def initialize_database() -> None:
                     updated_at TEXT NOT NULL
                 );
             """)
+            _ensure_columns(conn, "users", _ACCOUNT_COLUMNS)
             conn.execute("CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);")
+
+            # Account lifecycle tokens (password reset, email verification).
+            # Only the SHA-256 hash of the token is stored, so a database leak
+            # cannot be replayed as a working reset link. Each row is single
+            # use (used_at) and time limited (expires_at).
+            for table in ("password_reset_tokens", "email_verification_tokens"):
+                conn.execute(f"""
+                    CREATE TABLE IF NOT EXISTS {table} (
+                        id TEXT PRIMARY KEY,
+                        user_id TEXT NOT NULL,
+                        token_hash TEXT NOT NULL UNIQUE,
+                        created_at TEXT NOT NULL,
+                        expires_at TEXT NOT NULL,
+                        used_at TEXT
+                    );
+                """)
+                conn.execute(
+                    f"CREATE INDEX IF NOT EXISTS idx_{table}_user_id ON {table}(user_id);"
+                )
 
             # Tasks table
             conn.execute("""
@@ -1165,3 +1193,218 @@ def get_user_learning_progress(user_id: str) -> Dict[str, Any]:
     except sqlite3.Error as e:
         logger.error(f"Error calculating learning progress for user {user_id}: {e}")
         raise
+
+
+# =====================================================================
+# Phase 8: Account lifecycle (password reset, email verification, delete)
+# =====================================================================
+
+def _iso_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def create_password_reset_token(user_id: str, token_hash: str, expires_at: str) -> str:
+    """
+    Stores a hashed password-reset token and invalidates every earlier unused
+    token for the same user, so only the newest reset link can be used.
+    Returns the token row id.
+    """
+    import uuid
+    token_id = str(uuid.uuid4())
+    now = _iso_now()
+    try:
+        with _get_connection() as conn:
+            conn.execute(
+                "UPDATE password_reset_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL",
+                (now, user_id),
+            )
+            conn.execute(
+                """
+                INSERT INTO password_reset_tokens (id, user_id, token_hash, created_at, expires_at, used_at)
+                VALUES (?, ?, ?, ?, ?, NULL)
+                """,
+                (token_id, user_id, token_hash, now, expires_at),
+            )
+            conn.commit()
+            return token_id
+    except sqlite3.Error as e:
+        logger.error(f"Error creating password reset token for user {user_id}: {e}")
+        raise
+
+
+def get_password_reset_token(token_hash: str) -> Optional[Dict[str, Any]]:
+    """Returns the token row for a hash, or None."""
+    try:
+        with _get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM password_reset_tokens WHERE token_hash = ?", (token_hash,)
+            ).fetchone()
+            return dict(row) if row else None
+    except sqlite3.Error as e:
+        logger.error(f"Error fetching password reset token: {e}")
+        raise
+
+
+def mark_password_reset_token_used(token_id: str) -> None:
+    try:
+        with _get_connection() as conn:
+            conn.execute(
+                "UPDATE password_reset_tokens SET used_at = ? WHERE id = ? AND used_at IS NULL",
+                (_iso_now(), token_id),
+            )
+            conn.commit()
+    except sqlite3.Error as e:
+        logger.error(f"Error marking password reset token {token_id} used: {e}")
+        raise
+
+
+def create_email_verification_token(user_id: str, token_hash: str, expires_at: str) -> str:
+    """Stores a hashed email-verification token, invalidating older unused ones."""
+    import uuid
+    token_id = str(uuid.uuid4())
+    now = _iso_now()
+    try:
+        with _get_connection() as conn:
+            conn.execute(
+                "UPDATE email_verification_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL",
+                (now, user_id),
+            )
+            conn.execute(
+                """
+                INSERT INTO email_verification_tokens (id, user_id, token_hash, created_at, expires_at, used_at)
+                VALUES (?, ?, ?, ?, ?, NULL)
+                """,
+                (token_id, user_id, token_hash, now, expires_at),
+            )
+            conn.commit()
+            return token_id
+    except sqlite3.Error as e:
+        logger.error(f"Error creating verification token for user {user_id}: {e}")
+        raise
+
+
+def get_email_verification_token(token_hash: str) -> Optional[Dict[str, Any]]:
+    try:
+        with _get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM email_verification_tokens WHERE token_hash = ?", (token_hash,)
+            ).fetchone()
+            return dict(row) if row else None
+    except sqlite3.Error as e:
+        logger.error(f"Error fetching email verification token: {e}")
+        raise
+
+
+def mark_email_verification_token_used(token_id: str) -> None:
+    try:
+        with _get_connection() as conn:
+            conn.execute(
+                "UPDATE email_verification_tokens SET used_at = ? WHERE id = ? AND used_at IS NULL",
+                (_iso_now(), token_id),
+            )
+            conn.commit()
+    except sqlite3.Error as e:
+        logger.error(f"Error marking verification token {token_id} used: {e}")
+        raise
+
+
+def update_user_password(user_id: str, password_hash: str, salt: str) -> bool:
+    """Replaces a user's password hash and invalidates unused reset tokens."""
+    now = _iso_now()
+    try:
+        with _get_connection() as conn:
+            cursor = conn.execute(
+                "UPDATE users SET password_hash = ?, salt = ?, updated_at = ? WHERE id = ?",
+                (password_hash, salt, now, user_id),
+            )
+            conn.execute(
+                "UPDATE password_reset_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL",
+                (now, user_id),
+            )
+            conn.commit()
+            return cursor.rowcount > 0
+    except sqlite3.Error as e:
+        logger.error(f"Error updating password for user {user_id}: {e}")
+        raise
+
+
+def set_user_email_verified(user_id: str, verified: bool = True) -> bool:
+    try:
+        with _get_connection() as conn:
+            cursor = conn.execute(
+                "UPDATE users SET email_verified = ?, email_verified_at = ?, updated_at = ? WHERE id = ?",
+                (1 if verified else 0, _iso_now() if verified else None, _iso_now(), user_id),
+            )
+            conn.commit()
+            return cursor.rowcount > 0
+    except sqlite3.Error as e:
+        logger.error(f"Error setting email verification for user {user_id}: {e}")
+        raise
+
+
+def is_user_email_verified(user: Optional[Dict[str, Any]]) -> bool:
+    """True only when the account has an explicit verified flag (NULL means no)."""
+    if not user:
+        return False
+    try:
+        return int(user.get("email_verified") or 0) == 1
+    except (TypeError, ValueError):
+        return False
+
+
+def count_tasks_for_video(video_id: str) -> int:
+    """How many task rows (any user) still point at a lecture's study pack."""
+    try:
+        with _get_connection() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) FROM tasks WHERE video_id = ?", (video_id,)
+            ).fetchone()
+            return int(row[0]) if row else 0
+    except sqlite3.Error as e:
+        logger.error(f"Error counting tasks for video {video_id}: {e}")
+        raise
+
+
+def delete_user_account(user_id: str) -> Dict[str, Any]:
+    """
+    Deletes a user and everything owned by them: task rows, learning activity,
+    and outstanding account tokens. Returns the deleted task ids and video ids
+    so the caller can remove generated files that no other user still owns.
+    """
+    try:
+        with _get_connection() as conn:
+            task_rows = conn.execute(
+                "SELECT task_id, video_id FROM tasks WHERE user_id = ?", (user_id,)
+            ).fetchall()
+            task_ids = [row["task_id"] for row in task_rows]
+            video_ids = sorted({row["video_id"] for row in task_rows if row["video_id"]})
+
+            conn.execute("DELETE FROM tasks WHERE user_id = ?", (user_id,))
+            conn.execute("DELETE FROM user_learning_activity WHERE user_id = ?", (user_id,))
+            conn.execute("DELETE FROM password_reset_tokens WHERE user_id = ?", (user_id,))
+            conn.execute("DELETE FROM email_verification_tokens WHERE user_id = ?", (user_id,))
+            conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
+            conn.commit()
+            logger.info(
+                f"Deleted account {user_id} with {len(task_ids)} tasks and {len(video_ids)} videos."
+            )
+            return {"task_ids": task_ids, "video_ids": video_ids}
+    except sqlite3.Error as e:
+        logger.error(f"Error deleting account {user_id}: {e}")
+        raise
+
+
+def purge_expired_account_tokens() -> int:
+    """Housekeeping: drops account tokens that expired more than a day ago."""
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+    removed = 0
+    try:
+        with _get_connection() as conn:
+            for table in ("password_reset_tokens", "email_verification_tokens"):
+                cursor = conn.execute(f"DELETE FROM {table} WHERE expires_at < ?", (cutoff,))
+                removed += cursor.rowcount or 0
+            conn.commit()
+            return removed
+    except sqlite3.Error as e:
+        logger.error(f"Error purging expired account tokens: {e}")
+        return removed
