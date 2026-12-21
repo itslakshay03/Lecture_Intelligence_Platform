@@ -20,6 +20,16 @@ logging.basicConfig(
 )
 logger = logging.getLogger("main")
 
+DEGRADED_LECTURE_NOTICE = (
+    "This study pack was generated without the AI notes model. It is a raw extract of the "
+    "lecture transcript, not structured notes. Regenerate the lecture before studying from it."
+)
+
+
+def is_degraded_task(task: Optional[Dict[str, Any]]) -> bool:
+    """True when a lecture's notes came from the non-AI fallback, not the model."""
+    return bool(task) and task.get("generation_method") == "offline_fallback"
+
 _video_lock_guard = threading.Lock()
 _video_locks: Dict[str, threading.Lock] = {}
 
@@ -66,6 +76,17 @@ def _load_verified_cache(video_id: str, *, require_provenance: bool) -> Optional
 from config import OUTPUT_DIR, BASE_DIR, CORS_ORIGINS
 from services.transcript import get_transcript
 from services.ai import generate_notes
+from services import frames as frame_notes_service
+
+
+def frame_notes_enabled() -> bool:
+    """True only when the optional on-screen frame stage is switched on."""
+    return frame_notes_service.frames_enabled()
+
+
+def frame_image_resolver(url: str):
+    """Inlines an on-screen frame so the rendered PDF is self-contained."""
+    return frame_notes_service.image_resolver_for_pdf(url)
 from services.pdf import generate_pdf
 from services.task_repository import (
     initialize_database,
@@ -155,6 +176,13 @@ frontend_dist = (BASE_DIR.parent / "frontend" / "dist").resolve()
 if frontend_dist.exists():
     logger.info(f"Mounting production frontend build from: {frontend_dist}")
     app.mount("/app", StaticFiles(directory=str(frontend_dist), html=True), name="frontend")
+
+# On-screen frames are served from disk so notes can embed the real picture.
+# These are frames of a public YouTube video, never user documents, so a plain
+# static mount (like /app above) is enough; paths are contained to FRAMES_DIR.
+from services.frames import FRAMES_DIR as FRAMES_STATIC_DIR
+FRAMES_STATIC_DIR.mkdir(parents=True, exist_ok=True)
+app.mount("/frames", StaticFiles(directory=str(FRAMES_STATIC_DIR)), name="frames")
 
 class YouTubeRequest(BaseModel):
     url: str
@@ -258,8 +286,11 @@ def repair_study_pack_timestamps(
             })
 
     # A semantic pass is needed only for captions whose wording/language does
-    # not lexically match the already-generated English study notes.
-    if unmatched and study_pack.get("timestamp_alignment_version") != 1:
+    # not lexically match the already-generated English study notes. Packs whose
+    # times came from model-copied cue markers are never re-aligned: an
+    # ungrounded topic stays untimed instead of being given a plausible guess.
+    cue_grounded = study_pack.get("timestamp_mode") == "generation_cue"
+    if unmatched and not cue_grounded and study_pack.get("timestamp_alignment_version") != 1:
         if topic_aligner is None:
             from services.ai import align_topics_to_transcript
             topic_aligner = align_topics_to_transcript
@@ -318,8 +349,9 @@ def process_youtube_video(task_id: str, url: str, force_refresh: bool = False, u
             return
 
         # 2. Cache Miss -> Execute main pipeline
+        steps = 4 if frame_notes_enabled() else 3
         logger.info(f"Cache Miss. Fetching video transcript: {video_id}")
-        update_task(task_id, status="processing", message="Fetching video transcript (Step 1/3)...", user_id=user_id)
+        update_task(task_id, status="processing", message=f"Fetching video transcript (Step 1/{steps})...", user_id=user_id)
         log_stage_event(task_id, "transcript_fetch", "start")  # Phase 4 instrumentation
         transcript_res = get_transcript(url)
         log_stage_event(task_id, "transcript_fetch", "end")  # Phase 4 instrumentation
@@ -349,29 +381,70 @@ def process_youtube_video(task_id: str, url: str, force_refresh: bool = False, u
         )
 
         logger.info(f"Generating AI study notes for video: {video_id} (Duration: {video_duration:.0f}s)")
-        update_task(task_id, status="processing", message="Generating study notes with AI (Step 2/3)...", user_id=user_id)
+        update_task(task_id, status="processing", message=f"Generating study notes with AI (Step 2/{steps})...", user_id=user_id)
         log_stage_event(task_id, "ai_generation", "start")  # Phase 4 instrumentation
         generation_metadata: dict = {}  # Phase 4 instrumentation
         notes = generate_notes(transcript_text, target_pages, metadata=generation_metadata)
         log_stage_event(task_id, "ai_generation", "end")  # Phase 4 instrumentation
+        # A degraded (non-AI) pack is still delivered, but it is never allowed to
+        # look like a normal one: the flag is persisted on the task and returned
+        # by every endpoint that exposes this lecture.
+        degraded = bool(generation_metadata.get("degraded"))
+        if degraded:
+            logger.warning(
+                "Task %s completed with DEGRADED notes (%s).",
+                task_id,
+                generation_metadata.get("degraded_reason"),
+            )
         update_task(
             task_id,
             status="processing",
             generation_method=generation_metadata.get("generation_method"),
             model_name_used=generation_metadata.get("model_name_used"),
-            prompt_version=PROMPT_VERSION,
+            prompt_version=generation_metadata.get("prompt_version") or PROMPT_VERSION,
             user_id=user_id,
         )
+
+        # Optional on-screen stage: real frames of what the lecturer showed.
+        # It only ever adds to the notes, and a failure here must not fail the
+        # lecture, so every error is logged and the text-only notes are kept.
+        frame_placements: List[Dict[str, Any]] = []
+        if frame_notes_enabled():
+            update_task(
+                task_id,
+                status="processing",
+                message=f"Reading on-screen slides and diagrams (Step 3/{steps})...",
+                user_id=user_id,
+            )
+            log_stage_event(task_id, "frames", "start")
+            try:
+                frame_records = frame_notes_service.prepare(video_id, video_duration)
+                notes, frame_placements = frame_notes_service.insert_into_notes(
+                    notes, frame_records, video_id
+                )
+                if frame_placements:
+                    logger.info(
+                        "Attached %s on-screen diagram(s) to %s.",
+                        len(frame_placements),
+                        video_id,
+                    )
+            except Exception as frame_error:  # noqa: BLE001 - never fail the lecture
+                logger.warning("On-screen frame stage skipped for %s: %s", video_id, frame_error)
+            log_stage_event(task_id, "frames", "end")
 
         # Save structured study pack JSON alongside PDF
         log_stage_event(task_id, "transformation", "start")  # Phase 4 instrumentation
         lecture_title = None
         try:
-            from utils.study_pack import parse_notes_to_study_pack
+            from utils.lecture_diagram import extract_diagram_spec
+            from utils.study_pack import parse_notes_to_study_pack, resnap_note_cues
             from utils.lecture_identity import (
                 stamp_study_pack_identity,
                 validate_study_pack_identity,
             )
+            extracted = extract_diagram_spec(notes)
+            notes = extracted["notes_md"]
+            notes = resnap_note_cues(notes, transcript_segments)
             study_pack = parse_notes_to_study_pack(
                 notes,
                 video_id,
@@ -379,7 +452,34 @@ def process_youtube_video(task_id: str, url: str, force_refresh: bool = False, u
                 transcript_text=transcript_text,
                 transcript_segments=transcript_segments,
                 metadata=video_metadata,
+                # Times must come from the cue markers the model copied out of the
+                # transcript, never from keyword matching against topic titles.
+                strict_timestamps=True,
             )
+            if extracted.get("spec"):
+                study_pack["lecture_diagram"] = extracted["spec"]
+            # Which writer produced these notes, and what the grounding check
+            # found: a written point that the lecture does not support is logged
+            # as a defect, not left to be discovered by a student.
+            study_pack["notes_mode"] = generation_metadata.get("notes_mode")
+            study_pack["prompt_version"] = generation_metadata.get("prompt_version")
+            grounding = generation_metadata.get("grounding_audit") or {}
+            if grounding:
+                study_pack["grounding_audit"] = grounding
+                if not grounding.get("ok", True):
+                    logger.error(
+                        "Task %s GROUNDING DEFECTS: %s point(s) claim something the lecture does not say.",
+                        task_id,
+                        grounding.get("defect_count"),
+                    )
+                    for defect in (grounding.get("defects") or [])[:10]:
+                        logger.error(
+                            "  [%s] at %s: %s | %s",
+                            defect.get("kind"),
+                            defect.get("cue") or "no cue",
+                            defect.get("detail"),
+                            defect.get("text", "")[:120],
+                        )
             study_pack = stamp_study_pack_identity(
                 study_pack,
                 video_id,
@@ -389,6 +489,18 @@ def process_youtube_video(task_id: str, url: str, force_refresh: bool = False, u
             study_pack = repair_study_pack_timestamps(study_pack, video_id)
             validate_study_pack_identity(study_pack, video_id, require_provenance=True)
             lecture_title = study_pack.get("title")
+            if frame_placements:
+                study_pack["frames"] = frame_placements
+            audit = study_pack.get("timestamp_audit") or {}
+            if audit.get("ungrounded_topics") or audit.get("points_without_cue"):
+                logger.warning(
+                    "Task %s timestamp defects: %s ungrounded topic(s) %s, %s/%s bullet(s) without a cue.",
+                    task_id,
+                    len(audit.get("ungrounded_topics") or []),
+                    audit.get("ungrounded_topics"),
+                    audit.get("points_without_cue"),
+                    audit.get("points_total"),
+                )
             cached_json_path = OUTPUT_DIR / f"{video_id}.json"
             logger.info(
                 "Prepared Study Pack task_id=%s video_id=%s transcript_sha256=%s",
@@ -401,12 +513,24 @@ def process_youtube_video(task_id: str, url: str, force_refresh: bool = False, u
         log_stage_event(task_id, "transformation", "end")  # Phase 4 instrumentation
 
         logger.info(f"Rendering HTML notes to PDF file: {cached_pdf_path}")
-        update_task(task_id, status="processing", message="Rendering PDF document (Step 3/3)...", user_id=user_id)
+        update_task(task_id, status="processing", message=f"Rendering PDF document (Step {steps}/{steps})...", user_id=user_id)
         log_stage_event(task_id, "pdf_render", "start")  # Phase 4 instrumentation
         temporary_pdf = cached_pdf_path.with_name(f".{cached_pdf_path.name}.{task_id}.tmp")
         with _video_lock(video_id):
             try:
-                generate_pdf(notes, str(temporary_pdf))
+                if frame_placements:
+                    generate_pdf(
+                        study_pack.get("notes_markdown") or notes,
+                        str(temporary_pdf),
+                        image_resolver=frame_image_resolver,
+                        study_pack=study_pack,
+                    )
+                else:
+                    generate_pdf(
+                        study_pack.get("notes_markdown") or notes,
+                        str(temporary_pdf),
+                        study_pack=study_pack,
+                    )
                 _atomic_write_json(cached_json_path, study_pack, task_id)
                 os.replace(temporary_pdf, cached_pdf_path)
             finally:
@@ -417,7 +541,11 @@ def process_youtube_video(task_id: str, url: str, force_refresh: bool = False, u
         update_task(
             task_id,
             status="completed",
-            message="Study notes PDF successfully generated!",
+            message=(
+                "Notes generated without AI (degraded transcript extract). Regenerate this lecture before studying."
+                if degraded
+                else "Study notes PDF successfully generated!"
+            ),
             video_id=video_id,
             pdf_path=str(cached_pdf_path),
             title=lecture_title,
@@ -603,6 +731,7 @@ def list_user_lectures(current_user: Dict[str, Any] = Depends(get_current_user))
             "created_at": t["created_at"],
             "updated_at": t.get("updated_at"),
             "has_pdf": pdf_exists,
+            "degraded": is_degraded_task(t),
             "resources": ["notes", "quiz", "flashcards", "revision", "interview"]
         })
 
@@ -822,8 +951,11 @@ def get_task_status(
         "task_id": task_id,
         "video_id": task.get("video_id"),
         "status": task["status"],
-        "message": task.get("message")
+        "message": task.get("message"),
+        "degraded": is_degraded_task(task),
     }
+    if response["degraded"]:
+        response["warning"] = DEGRADED_LECTURE_NOTICE
     if task["status"] == "completed":
         response["download_url"] = f"/download/{task_id}"
     elif task["status"] == "failed":
@@ -969,4 +1101,9 @@ def get_task_content(
 
     # The response identity lets clients reject stale responses for another task.
     study_pack["task_id"] = task_id
+    if is_degraded_task(task):
+        study_pack["degraded"] = True
+        study_pack["degraded_notice"] = DEGRADED_LECTURE_NOTICE
+    else:
+        study_pack["degraded"] = False
     return study_pack
