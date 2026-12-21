@@ -6,11 +6,23 @@
  * VITE_API_BASE_URL without any code change.
  */
 
-export const API_BASE_URL =
-  (typeof import.meta !== 'undefined' &&
-    import.meta.env &&
-    import.meta.env.VITE_API_BASE_URL) ||
-  'http://127.0.0.1:8000';
+function resolveApiBaseUrl() {
+  const configured =
+    typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_API_BASE_URL;
+  if (configured) return configured;
+
+  // When the built app is served by the API itself (Docker deploy, same
+  // origin), talk to that origin instead of the local dev server.
+  if (typeof window !== 'undefined' && window.location && window.location.hostname) {
+    const host = window.location.hostname;
+    if (host !== 'localhost' && host !== '127.0.0.1') {
+      return window.location.origin;
+    }
+  }
+  return 'http://127.0.0.1:8000';
+}
+
+export const API_BASE_URL = resolveApiBaseUrl();
 
 export const AUTH_TOKEN_KEY = 'lectra_auth_token';
 
